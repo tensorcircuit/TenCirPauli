@@ -412,3 +412,12 @@ def test_native_26q_fullspace_mvp_warm(benchmark: BenchmarkFixture) -> None:
         warmup_rounds=1,
     )
     np.testing.assert_allclose(result, expected)
+
+
+def test_wide_z_parity_analysis(benchmark: BenchmarkFixture) -> None:
+    n = 65
+    op = PauliOperator.from_terms(n, [("Z" * n, 1)])
+    result = benchmark(op.find_z2_symmetries)
+    assert [word.to_string() for word in result.generators] == [
+        "I" * q + "Z" + "I" * (n - 1 - q) for q in reversed(range(n))
+    ]

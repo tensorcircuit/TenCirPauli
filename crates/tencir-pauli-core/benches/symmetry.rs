@@ -91,6 +91,11 @@ fn benchmark_z2(criterion: &mut Criterion) {
     group.bench_function("analysis_8q", |bencher| {
         bencher.iter(|| black_box(find_z2_symmetries(&operator, u128::MAX).unwrap()))
     });
+    let parity =
+        PauliOperator::from_terms(65, &[vec![3; 65]], &[Complex64::new(1.0, 0.0)]).unwrap();
+    group.bench_function("wide_parity_analysis", |bencher| {
+        bencher.iter(|| black_box(find_z2_symmetries(&parity, u128::MAX).unwrap()))
+    });
     group.bench_function("taper_transform_8q", |bencher| {
         bencher.iter(|| black_box(plan.transform_operator(&operator).unwrap()))
     });

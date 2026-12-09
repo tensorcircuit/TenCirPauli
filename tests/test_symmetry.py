@@ -294,3 +294,9 @@ def test_symmetry_invalid_inputs_fail_explicitly() -> None:
         tcp.PauliOperator.from_terms(
             2, (("XX", 1.0),)
         ).find_z2_symmetries().tapering_plan((0,))
+
+
+def test_projection_preserves_canonical_generators() -> None:
+    operator = tcp.PauliOperator.from_terms(4, [("YXZX", 1), ("XYYZ", 1)])
+    generators = operator.find_z2_symmetries().generators
+    assert [word.to_string() for word in generators] == ["IXIX", "IXZI", "XZXZ", "YXII"]
