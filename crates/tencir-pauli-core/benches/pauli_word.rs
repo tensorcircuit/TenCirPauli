@@ -152,6 +152,19 @@ fn benchmark_grouping(criterion: &mut Criterion) {
                 });
             },
         );
+        group.bench_with_input(
+            BenchmarkId::new("dsatur", count),
+            &words,
+            |bencher, words| {
+                bencher.iter(|| {
+                    black_box(group_words(
+                        black_box(words),
+                        GroupingMode::QubitWise,
+                        GroupingAlgorithm::Dsatur,
+                    ))
+                })
+            },
+        );
     }
     group.finish();
 }

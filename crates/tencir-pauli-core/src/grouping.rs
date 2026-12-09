@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use crate::error::PauliError;
 use crate::word::PauliWord;
 
@@ -86,25 +84,37 @@ pub fn group_words_bounded(
         }
     } else {
         let mut colors = vec![None; size];
-        let mut neighbor_colors = vec![BTreeSet::<usize>::new(); size];
+        let words_per_row = size.div_ceil(64);
+        // The checked adjacency dimension also bounds the smaller color table.
+        let mut neighbor_colors = vec![0u64; size * words_per_row];
+        let mut saturation = vec![0usize; size];
         for _ in 0..size {
             let vertex = (0..size)
                 .filter(|index| colors[*index].is_none())
                 .max_by(|left, right| {
-                    neighbor_colors[*left]
-                        .len()
-                        .cmp(&neighbor_colors[*right].len())
+                    saturation[*left]
+                        .cmp(&saturation[*right])
                         .then_with(|| degrees[*left].cmp(&degrees[*right]))
                         .then_with(|| right.cmp(left))
                 })
                 .expect("uncolored vertex exists for every DSATUR iteration");
-            let color = (0..)
-                .find(|color| !neighbor_colors[vertex].contains(color))
-                .expect("a finite colored neighborhood always leaves an available color");
+            let row = &neighbor_colors[vertex * words_per_row..(vertex + 1) * words_per_row];
+            let color = row
+                .iter()
+                .enumerate()
+                .find_map(|(index, word)| {
+                    (*word != u64::MAX).then(|| index * 64 + word.trailing_ones() as usize)
+                })
+                .expect("an uncolored vertex has fewer than size colored neighbors");
             colors[vertex] = Some(color);
-            for other in 0..size {
-                if colors[other].is_none() && incompatible[vertex][other] {
-                    neighbor_colors[other].insert(color);
+            let mask = 1u64 << (color % 64);
+            for (other, &adjacent) in incompatible[vertex].iter().enumerate() {
+                if adjacent && colors[other].is_none() {
+                    let seen = &mut neighbor_colors[other * words_per_row + color / 64];
+                    if *seen & mask == 0 {
+                        *seen |= mask;
+                        saturation[other] += 1;
+                    }
                 }
             }
         }
