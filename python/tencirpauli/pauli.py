@@ -26,7 +26,6 @@ from ._validation import normalize_pauli_code, validate_nonnegative_int
 from .hamiltonian import (
     _PLAN_FACTORY_TOKEN,
     DEFAULT_MAX_BYTES,
-    _check_allocation,
     _effective_max_bytes,
     _validate_max_bytes,
 )
@@ -1126,39 +1125,11 @@ class PauliOperator:
         _validate_max_bytes(max_bytes)
         if not isinstance(other, PauliOperator):
             raise TypeError("tensor_product expects a PauliOperator")
-        left_structures, left_reals, left_imaginaries = self._arrays()
-        right_structures, right_reals, right_imaginaries = other._arrays()
-        pair_count = len(left_structures) * len(right_structures)
-        total_qubits = self.nqubits + other.nqubits
-        # The pair table is the dominant predictable workspace. Reserve room
-        # for its code/coefficient arrays and one comparable canonical output
-        # representation before materializing anything.
-        _check_allocation(
-            pair_count * (2 * total_qubits + 32),
-            max_bytes,
-            "Pauli tensor-product workspace",
-        )
-        structures: np.ndarray[Any, Any] = np.empty(
-            (pair_count, total_qubits), dtype=np.uint8
-        )
-        coefficients: np.ndarray[Any, Any] = np.empty(pair_count, dtype=np.complex128)
-        pair_index = 0
-        for left_index, left_structure in enumerate(left_structures):
-            left_coefficient = complex(
-                left_reals[left_index], left_imaginaries[left_index]
-            )
-            for right_index, right_structure in enumerate(right_structures):
-                right_coefficient = complex(
-                    right_reals[right_index], right_imaginaries[right_index]
-                )
-                structures[pair_index, :] = np.concatenate(
-                    (left_structure, right_structure)
-                )
-                coefficients[pair_index] = left_coefficient * right_coefficient
-                pair_index += 1
-        return PauliOperator.from_code_arrays(
-            cast(Sequence[Sequence[int]], structures),
-            cast(Sequence[complex], coefficients),
+        left, right = self._native_handle, other._native_handle
+        if left is None or right is None:
+            raise RuntimeError("PauliOperator operands must retain native handles")
+        return self._from_native_handle(
+            left.tensor_product(right, _effective_max_bytes(max_bytes))
         )
 
 
