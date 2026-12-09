@@ -226,3 +226,31 @@ def test_exported_snapshots_have_independent_readonly_storage() -> None:
         assert a.flags.c_contiguous and not a.flags.writeable
         assert not np.shares_memory(a, b)
     np.testing.assert_array_equal(first.outcomes, outcomes)
+
+
+def test_numpy_owns_each_snapshot_and_tableau_export() -> None:
+    pauli = tcp.Snapshots.from_pauli_measurements(
+        np.asarray([[3]], dtype=np.uint8), np.asarray([[[1]]], dtype=np.uint8)
+    ).to_arrays()
+    clifford = tcp.Snapshots.from_clifford_measurements(
+        np.asarray([[0]], dtype=np.uint64),
+        np.asarray([[1]], dtype=np.uint64),
+        np.asarray([[1]], dtype=np.int8),
+        np.asarray([[[1]]], dtype=np.uint8),
+        nqubits=1,
+    ).to_arrays()
+    tableau = tcp.StabilizerState.zero_state(1).to_tableau()
+    arrays = [
+        pauli.bases,
+        pauli.outcomes,
+        clifford.frame_x_words,
+        clifford.frame_z_words,
+        clifford.frame_signs,
+        clifford.outcomes,
+        *tableau,
+    ]
+    assert all(
+        value.flags.owndata and value.flags.c_contiguous and not value.flags.writeable
+        for value in arrays
+    )
+    assert [value.item() for value in arrays] == [3, 1, 0, 1, 1, 1, 0, 1, 1]
