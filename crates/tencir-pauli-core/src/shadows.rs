@@ -1190,37 +1190,56 @@ impl Snapshots {
                 bases,
                 outcomes,
             } => {
+                let terms: Vec<Vec<_>> = operators
+                    .map(|operator| {
+                        operator
+                            .terms()
+                            .iter()
+                            .map(|term| {
+                                let support: Vec<_> = term
+                                    .word
+                                    .support()
+                                    .into_iter()
+                                    .map(|q| (q, term.word.code_at(q)))
+                                    .collect();
+                                let coefficient =
+                                    term.coefficient.re * 3.0_f64.powi(support.len() as i32);
+                                (support, coefficient)
+                            })
+                            .collect()
+                    })
+                    .collect();
                 let mut values = vec![0.0; *nsettings * operator_count];
-                for setting in 0..*nsettings {
-                    for repeat in 0..*repeats {
-                        let outcome_start = (setting * *repeats + repeat) * *nqubits;
-                        for (operator_index, operator) in operators.clone().enumerate() {
-                            let mut value = 0.0;
-                            for term in operator.terms() {
-                                let mut matches = true;
-                                let mut parity = 0u32;
-                                for qubit in 0..*nqubits {
-                                    let code = term.word.code_at(qubit);
-                                    if code != 0 {
-                                        if bases[setting * *nqubits + qubit] != code {
-                                            matches = false;
-                                            break;
-                                        }
-                                        parity ^= u32::from(outcomes[outcome_start + qubit]);
-                                    }
-                                }
-                                if matches {
-                                    let eigenvalue = if parity & 1 == 0 { 1.0 } else { -1.0 };
-                                    value += term.coefficient.re
-                                        * (3.0f64).powi(term.word.weight() as i32)
-                                        * eigenvalue;
-                                }
+                let evaluate = |(setting, row): (usize, &mut [f64])| {
+                    let basis = &bases[setting * nqubits..(setting + 1) * nqubits];
+                    for (value, terms) in row.iter_mut().zip(&terms) {
+                        let matched: Vec<_> = terms
+                            .iter()
+                            .filter(|(support, _)| {
+                                support.iter().all(|&(q, code)| basis[q] == code)
+                            })
+                            .collect();
+                        for repeat in 0..*repeats {
+                            let start = (setting * repeats + repeat) * nqubits;
+                            let mut sum = 0.0;
+                            for (support, coefficient) in &matched {
+                                let parity = support
+                                    .iter()
+                                    .fold(0, |bit, &(q, _)| bit ^ outcomes[start + q]);
+                                sum += if parity == 0 {
+                                    *coefficient
+                                } else {
+                                    -*coefficient
+                                };
                             }
-                            values[setting * operator_count + operator_index] +=
-                                value / *repeats as f64;
+                            *value += sum / *repeats as f64;
                         }
                     }
-                }
+                };
+                values
+                    .par_chunks_mut(operator_count)
+                    .enumerate()
+                    .for_each(evaluate);
                 Ok(values)
             }
             SnapshotData::Clifford {

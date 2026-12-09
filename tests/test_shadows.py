@@ -213,3 +213,16 @@ def test_invalid_shadow_inputs_fail_at_the_boundary() -> None:
             np.zeros((1, 1, 1), dtype=np.uint8),
             nqubits=1,
         )
+
+
+def test_local_pauli_support_matches_each_setting_before_averaging() -> None:
+    bases = np.array([[3, 1, 3], [1, 1, 3]], dtype=np.uint8)
+    outcomes = np.array(
+        [[[0, 0, 0], [1, 0, 1]], [[0, 0, 0], [0, 1, 0]]], dtype=np.uint8
+    )
+    shots = tcp.Snapshots.from_pauli_measurements(bases, outcomes)
+    observable = tcp.PauliOperator.from_terms(
+        3, [("III", 0.5), ("ZIZ", 2), ("IXI", -1)]
+    )
+    values = shots.expectation(observable, blocks=2, return_blocks=True)
+    np.testing.assert_array_equal(values, [15.5, 0.5])
