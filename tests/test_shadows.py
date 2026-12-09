@@ -213,3 +213,16 @@ def test_invalid_shadow_inputs_fail_at_the_boundary() -> None:
             np.zeros((1, 1, 1), dtype=np.uint8),
             nqubits=1,
         )
+
+
+def test_exported_snapshots_have_independent_readonly_storage() -> None:
+    outcomes = np.array([[[0], [1]]], dtype=np.uint8)
+    shots = tcp.Snapshots.from_pauli_measurements(
+        np.array([[3]], dtype=np.uint8), outcomes
+    )
+    first = shots.to_arrays()
+    second = shots.to_arrays()
+    for a, b in ((first.bases, second.bases), (first.outcomes, second.outcomes)):
+        assert a.flags.c_contiguous and not a.flags.writeable
+        assert not np.shares_memory(a, b)
+    np.testing.assert_array_equal(first.outcomes, outcomes)
