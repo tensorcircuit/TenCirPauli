@@ -634,31 +634,31 @@ class NativeU1CircuitPlan:
     @property
     def gate_count(self) -> int: ...
     def run(
-        self, initial_state: Complex128Array, parameters: object
+        self, initial_state: Complex128Array, parameters: Float64Array
     ) -> Complex128Array: ...
     def run_cached(
-        self, initial_state: Complex128Array, parameters: object
+        self, initial_state: Complex128Array, parameters: Float64Array
     ) -> NativeU1FinalState: ...
     def probability(
-        self, initial_state: Complex128Array, parameters: object
+        self, initial_state: Complex128Array, parameters: Float64Array
     ) -> Float64Array: ...
     def to_dense(
-        self, initial_state: Complex128Array, parameters: object
+        self, initial_state: Complex128Array, parameters: Float64Array
     ) -> Complex128Array: ...
     def probability_full(
-        self, initial_state: Complex128Array, parameters: object
+        self, initial_state: Complex128Array, parameters: Float64Array
     ) -> Float64Array: ...
     def expectation_handle(
         self,
         initial_state: Complex128Array,
         observable: NativePauliOperatorHandle,
-        parameters: object,
+        parameters: Float64Array,
     ) -> tuple[float, float]: ...
     def value_and_grad_handle(
         self,
         initial_state: Complex128Array,
         observable: NativePauliOperatorHandle,
-        parameters: object,
+        parameters: Float64Array,
     ) -> tuple[float, Float64Array]: ...
 
 class NativeU1FinalState:
