@@ -33,6 +33,13 @@ pub struct PauliOperator {
     pub(crate) terms: Vec<PauliTerm>,
 }
 
+#[derive(Clone, Copy)]
+enum ProductKind {
+    All,
+    Commutator,
+    Anticommutator,
+}
+
 fn canonicalize(
     nqubits: usize,
     structures: &[Vec<u8>],
@@ -296,6 +303,15 @@ impl PauliOperator {
 
     /// Multiply two operators with a checked product workspace estimate.
     pub fn multiply_with_limit(&self, other: &Self, max_bytes: u128) -> Result<Self, PauliError> {
+        self.pair_product(other, max_bytes, ProductKind::All)
+    }
+
+    fn pair_product(
+        &self,
+        other: &Self,
+        max_bytes: u128,
+        kind: ProductKind,
+    ) -> Result<Self, PauliError> {
         self.ensure_compatible(other)?;
         let pair_count =
             self.terms
@@ -313,6 +329,13 @@ impl PauliOperator {
         let mut aggregate = FxHashMap::<PauliWord, Vec<Complex64>>::default();
         for left in &self.terms {
             for right in &other.terms {
+                match kind {
+                    ProductKind::Commutator if left.word.commutes_with(&right.word)? => continue,
+                    ProductKind::Anticommutator if !left.word.commutes_with(&right.word)? => {
+                        continue
+                    }
+                    _ => {}
+                }
                 let (word, phase) = left.word.multiply(&right.word)?;
                 let coefficient = left.coefficient * right.coefficient * phase.as_complex();
                 aggregate.entry(word).or_default().push(coefficient);
@@ -327,6 +350,10 @@ impl PauliOperator {
                 .into_iter()
                 .fold(Complex64::default(), |sum, value| sum + value);
             if !is_exact_zero(coefficient) {
+                let coefficient = match kind {
+                    ProductKind::All => coefficient,
+                    ProductKind::Commutator | ProductKind::Anticommutator => coefficient * 2.0,
+                };
                 terms.push(PauliTerm { word, coefficient });
             }
         }
@@ -343,12 +370,7 @@ impl PauliOperator {
 
     /// Compute `[self, other]` with checked intermediate estimates.
     pub fn commutator_with_limit(&self, other: &Self, max_bytes: u128) -> Result<Self, PauliError> {
-        self.multiply_with_limit(other, max_bytes)?.add_with_limit(
-            &other
-                .multiply_with_limit(self, max_bytes)?
-                .scale(Complex64::new(-1.0, 0.0))?,
-            max_bytes,
-        )
+        self.pair_product(other, max_bytes, ProductKind::Commutator)
     }
 
     /// Compute `{self, other}`.
@@ -362,8 +384,7 @@ impl PauliOperator {
         other: &Self,
         max_bytes: u128,
     ) -> Result<Self, PauliError> {
-        self.multiply_with_limit(other, max_bytes)?
-            .add_with_limit(&other.multiply_with_limit(self, max_bytes)?, max_bytes)
+        self.pair_product(other, max_bytes, ProductKind::Anticommutator)
     }
 
     /// Return the adjoint operator.

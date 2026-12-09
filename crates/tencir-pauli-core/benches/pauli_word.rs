@@ -260,6 +260,22 @@ fn benchmark_hamiltonian_scaling(criterion: &mut Criterion) {
     group.finish();
 }
 
+fn benchmark_pauli_brackets(criterion: &mut Criterion) {
+    let n = 65;
+    let codes = (0..n)
+        .map(|q| {
+            let mut row = vec![3; n];
+            row[q] = 1;
+            row
+        })
+        .collect::<Vec<_>>();
+    let coefficients = vec![tencir_pauli_core::Complex64::new(1.0, 0.0); n];
+    let operator = PauliOperator::from_terms(n, &codes, &coefficients).unwrap();
+    criterion.bench_function("pauli_operator/commuting_pair_commutator", |b| {
+        b.iter(|| black_box(operator.commutator(black_box(&operator)).unwrap()))
+    });
+}
+
 criterion_group! {
     name = benches;
     config = Criterion::default()
@@ -268,6 +284,6 @@ criterion_group! {
         .sample_size(50);
     targets = benchmark_weight, benchmark_commutation, benchmark_conversion_and_multiplication,
         benchmark_canonicalization, benchmark_grouping, benchmark_hamiltonian,
-        benchmark_hamiltonian_scaling
+        benchmark_hamiltonian_scaling, benchmark_pauli_brackets
 }
 criterion_main!(benches);
