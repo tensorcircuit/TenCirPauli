@@ -318,12 +318,6 @@ class NativeMappingPlan:
         handle: "NativePauliOperatorHandle",
         max_bytes: int,
     ) -> "NativePauliOperatorHandle": ...
-    def transform_pauli_handle_prefix(
-        self,
-        handle: "NativePauliOperatorHandle",
-        prefix_length: int,
-        max_bytes: int,
-    ) -> "NativePauliOperatorHandle": ...
     def transform_majorana_handle(
         self,
         handle: "NativeMajoranaOperatorHandle",
