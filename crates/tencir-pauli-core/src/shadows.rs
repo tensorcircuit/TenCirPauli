@@ -385,36 +385,9 @@ impl StabilizerState {
             });
         }
         let span = StabilizerSpan::new(&self.generators, self.nqubits);
-        self.expectation_word_with_span(word, &span)
-    }
-
-    fn expectation_word_with_span(
-        &self,
-        word: &PauliWord,
-        span: &StabilizerSpan,
-    ) -> Result<f64, PauliError> {
-        if word.x_words().iter().all(|value| *value == 0)
-            && word.z_words().iter().all(|value| *value == 0)
-        {
-            return Ok(1.0);
-        }
-        let coefficients = span.solve(word.x_words(), word.z_words(), self.nqubits);
-        let Some(coefficients) = coefficients else {
-            return Ok(0.0);
-        };
-        let mut product = signed_identity(self.nqubits);
-        for (index, bit) in coefficients.iter().enumerate() {
-            if *bit {
-                product = product.multiply(&self.generators[index], self.nqubits)?;
-            }
-        }
-        let product_word = product.word(self.nqubits)?;
-        if product_word != *word {
-            return Err(PauliError::InvalidClifford {
-                context: "stabilizer span reduction returned an inconsistent Pauli word",
-            });
-        }
-        Ok(f64::from(product.sign))
+        Ok(span
+            .decompose(word, &self.generators)?
+            .map_or(0.0, |(_, sign)| f64::from(sign)))
     }
 }
 
@@ -433,7 +406,7 @@ impl StabilizerSpan {
                 nqubits,
                 generators.len(),
             );
-            row.coefficients[index] = true;
+            row.coefficients.set(index);
             reduce_span_row(&mut row, &basis, nqubits);
             if let Some(pivot) = first_set_bit(&row.x_words, &row.z_words) {
                 let position = basis
@@ -448,13 +421,29 @@ impl StabilizerSpan {
         }
     }
 
-    fn solve(&self, x: &[u64], z: &[u64], nqubits: usize) -> Option<Vec<bool>> {
-        let mut target = SpanRow::new(x.to_vec(), z.to_vec(), nqubits, self.coefficient_count);
-        reduce_span_row(&mut target, &self.basis, nqubits);
+    /// Return the generator subset and the signed product in this frame.
+    fn decompose(
+        &self,
+        word: &PauliWord,
+        generators: &[SignedPauli],
+    ) -> Result<Option<(PackedBits, i8)>, PauliError> {
+        let mut target = SpanRow::new(
+            word.x_words().to_vec(),
+            word.z_words().to_vec(),
+            word.nqubits(),
+            self.coefficient_count,
+        );
+        reduce_span_row(&mut target, &self.basis, word.nqubits());
         if first_set_bit(&target.x_words, &target.z_words).is_some() {
-            return None;
+            return Ok(None);
         }
-        Some(target.coefficients)
+        let mut product = signed_identity(word.nqubits());
+        for (index, generator) in generators.iter().enumerate() {
+            if target.coefficients.get(index) {
+                product.multiply_in_place(generator)?;
+            }
+        }
+        Ok(Some((target.coefficients, product.sign)))
     }
 }
 
@@ -495,7 +484,7 @@ fn validate_generator_set(nqubits: usize, generators: &[SignedPauli]) -> Result<
             nqubits,
             generators.len(),
         );
-        row.coefficients[index] = true;
+        row.coefficients.set(index);
         reduce_span_row(&mut row, &basis, nqubits);
         if let Some(pivot) = first_set_bit(&row.x_words, &row.z_words) {
             let position = basis
@@ -515,7 +504,7 @@ fn validate_generator_set(nqubits: usize, generators: &[SignedPauli]) -> Result<
 struct SpanRow {
     x_words: Vec<u64>,
     z_words: Vec<u64>,
-    coefficients: Vec<bool>,
+    coefficients: PackedBits,
     pivot: usize,
 }
 
@@ -529,7 +518,7 @@ impl SpanRow {
         Self {
             x_words,
             z_words,
-            coefficients: vec![false; coefficient_count],
+            coefficients: PackedBits::zero(coefficient_count),
             pivot: 0,
         }
     }
@@ -557,9 +546,7 @@ fn xor_row(left: &mut SpanRow, right: &SpanRow) {
     for (target, value) in left.z_words.iter_mut().zip(&right.z_words) {
         *target ^= *value;
     }
-    for (target, value) in left.coefficients.iter_mut().zip(&right.coefficients) {
-        *target ^= *value;
-    }
+    left.coefficients.xor_assign(&right.coefficients);
 }
 
 fn reduce_span_row(row: &mut SpanRow, basis: &[SpanRow], _nqubits: usize) {
@@ -1234,51 +1221,58 @@ impl Snapshots {
             } => {
                 let word_count = packed_word_count(*nqubits);
                 let mut values = vec![0.0; *nsettings * operator_count];
+                let scale = 2.0f64.powi(*nqubits as i32) + 1.0;
+                let mut repeat_values = vec![0.0; *repeats];
                 for setting in 0..*nsettings {
-                    for repeat in 0..*repeats {
-                        let outcome_start = (setting * *repeats + repeat) * *nqubits;
-                        let mut generators = Vec::with_capacity(*nqubits);
-                        for generator in 0..*nqubits {
-                            let row = setting * *nqubits + generator;
-                            let start = row * word_count;
-                            let sign = frame_signs[row]
-                                * if outcomes[outcome_start + generator] == 0 {
-                                    1
-                                } else {
-                                    -1
-                                };
-                            generators.push(SignedPauli::new(
-                                *nqubits,
-                                &frame_x_words[start..start + word_count],
-                                &frame_z_words[start..start + word_count],
-                                sign,
-                            )?);
-                        }
-                        let snapshot = StabilizerState {
-                            nqubits: *nqubits,
-                            generators,
-                        };
-                        let span = StabilizerSpan::new(&snapshot.generators, snapshot.nqubits);
-                        for (operator_index, operator) in operators.clone().enumerate() {
-                            let value = operator
-                                .terms()
-                                .iter()
-                                .map(|term| {
-                                    Ok(term.coefficient.re
-                                        * if term.word.weight() == 0 {
-                                            1.0
+                    let mut generators = Vec::with_capacity(*nqubits);
+                    for generator in 0..*nqubits {
+                        let row = setting * *nqubits + generator;
+                        let start = row * word_count;
+                        generators.push(SignedPauli::new(
+                            *nqubits,
+                            &frame_x_words[start..start + word_count],
+                            &frame_z_words[start..start + word_count],
+                            frame_signs[row],
+                        )?);
+                    }
+                    let span = StabilizerSpan::new(&generators, *nqubits);
+                    let shots = (0..*repeats)
+                        .map(|repeat| {
+                            let start = (setting * *repeats + repeat) * *nqubits;
+                            let mut bits = PackedBits::zero(*nqubits);
+                            for (bit, &outcome) in
+                                outcomes[start..start + *nqubits].iter().enumerate()
+                            {
+                                if outcome != 0 {
+                                    bits.set(bit);
+                                }
+                            }
+                            bits
+                        })
+                        .collect::<Vec<_>>();
+                    for (index, operator) in operators.clone().enumerate() {
+                        repeat_values.fill(0.0);
+                        for term in operator.terms() {
+                            if term.word.weight() == 0 {
+                                for value in &mut repeat_values {
+                                    *value += term.coefficient.re;
+                                }
+                            } else if let Some((selected, sign)) =
+                                span.decompose(&term.word, &generators)?
+                            {
+                                let amplitude = term.coefficient.re * (scale * f64::from(sign));
+                                for (value, shot) in repeat_values.iter_mut().zip(&shots) {
+                                    *value +=
+                                        if crate::gf2::parity_and(&selected.words, &shot.words) {
+                                            -amplitude
                                         } else {
-                                            (2.0f64.powi(*nqubits as i32) + 1.0)
-                                                * snapshot
-                                                    .expectation_word_with_span(&term.word, &span)?
-                                        })
-                                })
-                                .collect::<Result<Vec<_>, PauliError>>()?
-                                .into_iter()
-                                .sum::<f64>();
-                            values[setting * operator_count + operator_index] +=
-                                value / *repeats as f64;
+                                            amplitude
+                                        };
+                                }
+                            }
                         }
+                        values[setting * operator_count + index] =
+                            repeat_values.iter().map(|v| v / *repeats as f64).sum();
                     }
                 }
                 Ok(values)
