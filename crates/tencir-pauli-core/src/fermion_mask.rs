@@ -311,6 +311,25 @@ impl FermionMaskDescriptor {
         self.contiguous_public
     }
 
+    /// Align a contiguous fermion prefix to axis zero of a packed binary layout.
+    pub(crate) fn contiguous_public_action_in(
+        &self,
+        sites: usize,
+    ) -> Option<ContiguousFermionAction> {
+        let action = self.contiguous_public_action()?;
+        if sites > usize::BITS as usize {
+            return None;
+        }
+        let trailing = sites.checked_sub(self.mode_axes.len())?;
+        Some(ContiguousFermionAction {
+            required_occupied: action.required_occupied << trailing,
+            required_empty: action.required_empty << trailing,
+            flip_mask: action.flip_mask << trailing,
+            source_parity_mask: action.source_parity_mask << trailing,
+            fixed_sign: action.fixed_sign,
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn apply_to_words(
         &self,

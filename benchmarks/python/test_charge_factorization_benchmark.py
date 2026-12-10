@@ -11,6 +11,8 @@ import numpy as np
 import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
 
+import tencirpauli as tcp
+
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -119,3 +121,36 @@ def test_charge_factorization_direct_eager_and_csr(
     state = np.linspace(-0.5, 0.5, plan.dimension).astype(np.complex128)
     _metadata(benchmark, case, plan, np.sum(plan.apply(state)))
     benchmark.extra_info["csr_nonzeros"] = nonzeros
+
+
+@pytest.mark.parametrize(
+    "separate_populations", [False, True], ids=["joint", "separate"]
+)
+def test_mixed_population_fermion_prefix_apply(
+    benchmark: BenchmarkFixture, separate_populations: bool
+) -> None:
+    nfermions, nbosons = (8, 8) if separate_populations else (12, 3)
+    space = tcp.OperatorSpace(fermions=nfermions, bosons=nbosons)
+    fermions = dict.fromkeys(range(nfermions), 1)
+    bosons = dict.fromkeys(range(nbosons), 1)
+    if separate_populations:
+        nf = tcp.AdditiveCharge(space, fermions=fermions)
+        nb = tcp.AdditiveCharge(space, bosons=bosons)
+        sector = tcp.ChargeSector(((nf, 4), (nb, 4)), boson_cutoffs=bosons)
+    else:
+        total = tcp.AdditiveCharge(space, fermions=fermions, bosons=bosons)
+        sector = total.sector(7, boson_cutoffs=bosons)
+    hop = space.fermion.create(0) * space.fermion.annihilate(2)
+    number = space.fermion.create(1) * space.fermion.annihilate(1)
+    operator = (1 - 0.5j) * hop + 0.25j * hop.adjoint() + 0.5 * number
+    lazy = operator.restrict_charge(sector, storage="lazy").mvp_plan()
+    eager = operator.restrict_charge(sector, storage="eager").mvp_plan(storage="eager")
+    assert sector.dimension == (4900 if separate_populations else 6435)
+    rng = np.random.default_rng(481)
+    state = rng.standard_normal(sector.dimension) + 1j * rng.standard_normal(
+        sector.dimension
+    )
+    reference = eager.apply(state)
+    result = benchmark(lazy.apply, state)
+    np.testing.assert_allclose(result, reference, rtol=1e-14, atol=1e-14)
+    benchmark.extra_info["max_abs_error"] = float(np.max(np.abs(result - reference)))
