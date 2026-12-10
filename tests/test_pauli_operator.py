@@ -287,6 +287,20 @@ def test_tensor_product_ignores_advisory_workspace_budget_and_uses_one_batch() -
     assert actual == expected
 
 
+def test_self_commutator_cancels_opposite_phases_exactly() -> None:
+    operator = PauliOperator.from_terms(
+        2, [("XI", 1), ("YI", 1), ("XZ", 1), ("YZ", 0.4)]
+    )
+    assert operator.commutator(operator).terms == ()
+
+
+def test_commutator_preserves_small_nonzero_terms() -> None:
+    left = PauliOperator.from_terms(1, [("X", 0.5e-16j)])
+    right = PauliOperator.from_terms(1, [("Y", 1)])
+    assert left.commutator(right).to_dict() == {"Z": -1e-16}
+    assert right.commutator(left).to_dict() == {"Z": 1e-16}
+
+
 def test_brackets_cross_limb_boundaries_with_complex_coefficients() -> None:
     from tencirpauli import PauliOperator
 
