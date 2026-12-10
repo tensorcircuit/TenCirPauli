@@ -5,7 +5,7 @@
 //! owned arrays at explicit read-back boundaries.
 
 use crate::error::PauliError;
-use crate::gate::GateKind;
+use crate::gate::{Clifford1, GateKind};
 use crate::operator::PauliOperator;
 use crate::pauli_action::StatevectorPauliAction;
 use crate::propagation::{
@@ -310,9 +310,16 @@ impl StabilizerState {
         for operation in tape.operations() {
             match &operation.kind {
                 GateKind::Clifford1 { gate, wire } => {
+                    // The propagation helper computes U† P U. Evolve stabilizers
+                    // forward as U P U† by passing the inverse gate.
+                    let inverse = match gate {
+                        Clifford1::S => Clifford1::Sdg,
+                        Clifford1::Sdg => Clifford1::S,
+                        Clifford1::X | Clifford1::Y | Clifford1::Z | Clifford1::H => *gate,
+                    };
                     for generator in &mut state.generators {
                         let mut key = PackedKey::from_word(&generator.word(state.nqubits)?);
-                        let multiplier = apply_clifford1_in_place(&mut key, *gate, *wire);
+                        let multiplier = apply_clifford1_in_place(&mut key, inverse, *wire);
                         generator.sign *= if multiplier < 0.0 { -1 } else { 1 };
                         *generator = signed_from_key(&key, state.nqubits, generator.sign)?;
                     }
