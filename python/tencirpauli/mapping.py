@@ -22,7 +22,7 @@ from .hamiltonian import (
     _validate_max_bytes,
 )
 from .pauli import PauliOperator
-from .structured import HybridOperator, _hybrid_from_native
+from .structured import HybridOperator
 
 
 _CONVENTION = "tencirpauli.gf2_occupation.v1"
@@ -390,26 +390,9 @@ class FermionQubitMapping:
             raise TypeError("mapping expects a HybridOperator")
         if operator.space.fermions != self.n_modes:
             raise ValueError("mapping plan and fermion axis counts are incompatible")
-        jordan_wigner = operator.map_fermions("jordan_wigner", max_bytes=max_bytes)
-        if isinstance(jordan_wigner, PauliOperator):
-            handle = jordan_wigner._native_handle
-            if handle is None:
-                raise RuntimeError("mapped PauliOperator must retain a native handle")
-            result = self._native_plan.transform_pauli_handle_prefix(
-                handle,
-                self.n_modes,
-                _effective_max_bytes(max_bytes),
-            )
-            return PauliOperator._from_native_handle(result)
-        if not isinstance(
-            jordan_wigner._native_handle, _native.NativeHybridOperatorHandle
-        ):
-            raise RuntimeError("mapped HybridOperator must retain a native handle")
-        result = self._native_plan.transform_hybrid_handle(
-            jordan_wigner._native_handle,
-            _effective_max_bytes(max_bytes),
-        )
-        return _hybrid_from_native(jordan_wigner.space, result, type(jordan_wigner))
+        if self.n_modes == 0:
+            return operator
+        return operator._map_hybrid_fermions(self._native_plan, max_bytes)
 
     def __repr__(self) -> str:
         return f"FermionQubitMapping({self.name!r}, n_modes={self.n_modes})"

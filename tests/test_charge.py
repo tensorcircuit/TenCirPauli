@@ -171,6 +171,56 @@ def test_native_charge_plan_matches_independent_mixed_basis_reference() -> None:
         assert sector.unrank(index) == occupations
 
 
+@pytest.mark.parametrize(
+    ("dimension", "weight", "target", "basis"),
+    [
+        (3, 1, 1, [(0, 0), (1, 1), (2, 2)]),
+        (4, 1, 0, [(1, 2), (3, 3)]),
+        (3, -2, 0, [(0, 1), (2, 0)]),
+    ],
+)
+def test_inferred_cutoff_accounts_for_spin_extrema(
+    dimension: int, weight: int, target: int, basis: list[tuple[int, int]]
+) -> None:
+    space = tcp.OperatorSpace(bosons=1, qudits=(dimension,))
+    charge = tcp.AdditiveCharge(space, bosons={0: 1}, qudits={0: weight})
+    sector = charge.sector(target)
+    assert _selected_basis(sector) == basis
+    assert sector.boson_cutoffs == ((0, basis[-1][0]),)
+    assert _selected_basis(charge.sector(target, boson_cutoffs={0: 1})) == [
+        row for row in basis if row[0] <= 1
+    ]
+
+
+def test_inferred_cutoff_includes_finite_negative_levels_and_offset() -> None:
+    space = tcp.OperatorSpace(fermions=1, bosons=1, qubits=1)
+    charge = tcp.AdditiveCharge(
+        space, fermions={0: -2}, bosons={0: 1}, qubits={0: (-1, 1)}, offset=2
+    )
+    sector = charge.sector(1)
+    assert sector.boson_cutoffs == ((0, 2),)
+    assert _selected_basis(sector) == [(0, 0, 0), (1, 0, 1), (1, 2, 0)]
+
+
+def test_inferred_cutoff_allows_empty_sector_below_finite_minimum() -> None:
+    space = tcp.OperatorSpace(bosons=1, qubits=1)
+    charge = tcp.AdditiveCharge(space, bosons={0: 1}, qubits={0: (1, 2)})
+    assert charge.sector(0).dimension == 0
+
+
+def test_inferred_cutoff_keeps_independent_bounds_in_either_order() -> None:
+    space = tcp.OperatorSpace(bosons=2)
+    total = tcp.AdditiveCharge(space, bosons={0: 1, 1: 1})
+    difference = tcp.AdditiveCharge(space, bosons={0: 1, 1: -1})
+    with pytest.raises(ValueError, match="finiteness"):
+        difference.sector(0)
+    constraints = ((total, 2), (difference, 0))
+    for rows in (constraints, constraints[::-1]):
+        sector = tcp.ChargeSector(rows)
+        assert sector.boson_cutoffs == ((0, 2), (1, 2))
+        assert _selected_basis(sector) == [(1, 1)]
+
+
 def test_inferred_boson_sector_and_zero_charge_qudit_spectator() -> None:
     boson_space = tcp.OperatorSpace(bosons=2)
     total_boson = tcp.AdditiveCharge(boson_space, bosons={0: 1, 1: 1})
