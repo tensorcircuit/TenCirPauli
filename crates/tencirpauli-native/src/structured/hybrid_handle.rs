@@ -194,49 +194,47 @@ impl NativeHybridOperatorHandle {
             return Err("invalid qudit dimension".to_owned());
         }
         let dimension = self.layout.qudit_dimension;
-        let mut result = self.result.clone();
-        let mut coefficients = Vec::with_capacity(self.term_count());
+        let mut terms = Vec::with_capacity(self.term_count());
         for index in 0..self.term_count() {
-            if self.result.fermion_present[index] && self.result.mapped_present[index] {
+            let (mut fermion, mut boson, qubit, mapped, mut qudit) = self.key_at(index);
+            if fermion.is_some() && mapped.is_some() {
                 return Err(
                     "cannot take the adjoint of a term containing both raw and mapped fermion factors"
                         .to_owned(),
                 );
             }
-            if self.result.fermion_present[index] {
-                result.fermion_creation[index] = self.result.fermion_annihilation[index]
-                    .iter()
-                    .rev()
-                    .copied()
-                    .collect();
-                result.fermion_annihilation[index] = self.result.fermion_creation[index]
-                    .iter()
-                    .rev()
-                    .copied()
-                    .collect();
+            if let Some((creation, annihilation)) = &mut fermion {
+                std::mem::swap(creation, annihilation);
+                creation.reverse();
+                annihilation.reverse();
             }
-            if self.result.boson_present[index] {
-                for block in &mut result.boson_blocks[index] {
+            if let Some(blocks) = &mut boson {
+                for block in blocks {
                     std::mem::swap(&mut block.1, &mut block.2);
                 }
             }
-            let mut phase = Complex64::new(1.0, 0.0);
-            if self.result.qudit_present[index] {
-                let exponent: u128 = self.result.qudit_triples[index]
+            let mut coefficient = self.result.coefficients[index].conj();
+            if let Some(triples) = &mut qudit {
+                let exponent: u128 = triples
                     .iter()
                     .map(|&(_, a, b)| u128::from(a) * u128::from(b))
                     .sum::<u128>()
                     % dimension as u128;
-                for triple in &mut result.qudit_triples[index] {
+                for triple in triples {
                     triple.1 = (dimension as u32 - triple.1) % dimension as u32;
                     triple.2 = (dimension as u32 - triple.2) % dimension as u32;
                 }
                 let angle = 2.0 * std::f64::consts::PI * exponent as f64 / dimension as f64;
-                phase = Complex64::from_polar(1.0, angle);
+                coefficient *= Complex64::from_polar(1.0, angle);
             }
-            coefficients.push(self.result.coefficients[index].conj() * phase);
+            terms.push(((fermion, boson, qubit, mapped, qudit), coefficient));
         }
-        result.coefficients = coefficients;
+        // Use the merge key, keeping each transformed coefficient with its factors.
+        terms.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        let mut result = empty_hybrid_result(terms.len());
+        for (key, coefficient) in terms {
+            append_hybrid_key(&mut result, key, coefficient);
+        }
         Ok(Self::from_result(self.layout, result))
     }
 }

@@ -145,23 +145,17 @@ pub(in crate::structured::implementation) fn same_structured_coefficients(
 pub(in crate::structured::implementation) fn boson_adjoint(
     input: &NativeBosonOperatorHandle,
 ) -> NativeBosonOperatorHandle {
-    NativeBosonOperatorHandle {
-        n_modes: input.n_modes,
-        blocks: input
-            .blocks
+    let mut terms = Vec::with_capacity(input.term_count());
+    for (word, coefficient) in input.blocks.iter().zip(&input.coefficients) {
+        let blocks: Vec<_> = word
             .iter()
-            .map(|word| {
-                word.iter()
-                    .map(|&(mode, creation, annihilation)| (mode, annihilation, creation))
-                    .collect()
-            })
-            .collect(),
-        coefficients: input
-            .coefficients
-            .iter()
-            .map(|value| value.conj())
-            .collect(),
+            .map(|&(mode, creation, annihilation)| (mode, annihilation, creation))
+            .collect();
+        terms.push((blocks, coefficient.conj()));
     }
+    // Adjoint is bijective on canonical words, but does not preserve their order.
+    terms.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    NativeBosonOperatorHandle::from_result(input.n_modes, terms.into_iter().unzip())
 }
 
 pub(in crate::structured::implementation) fn same_hybrid_coefficients(
@@ -353,36 +347,25 @@ fn append_hybrid_term(
     index: usize,
     coefficient: Complex64,
 ) {
-    result
-        .fermion_present
-        .push(source.result.fermion_present[index]);
-    result
-        .fermion_creation
-        .push(source.result.fermion_creation[index].clone());
-    result
-        .fermion_annihilation
-        .push(source.result.fermion_annihilation[index].clone());
-    result
-        .boson_present
-        .push(source.result.boson_present[index]);
-    result
-        .boson_blocks
-        .push(source.result.boson_blocks[index].clone());
-    result
-        .qubit_codes
-        .push(source.result.qubit_codes[index].clone());
-    result
-        .mapped_present
-        .push(source.result.mapped_present[index]);
-    result
-        .mapped_codes
-        .push(source.result.mapped_codes[index].clone());
-    result
-        .qudit_present
-        .push(source.result.qudit_present[index]);
-    result
-        .qudit_triples
-        .push(source.result.qudit_triples[index].clone());
+    append_hybrid_key(result, source.key_at(index), coefficient);
+}
+
+pub(in crate::structured::implementation) fn append_hybrid_key(
+    result: &mut tencir_pauli_core::HybridCanonicalResult,
+    (fermion, boson, qubit, mapped, qudit): HybridNativeKey,
+    coefficient: Complex64,
+) {
+    result.fermion_present.push(fermion.is_some());
+    let (creation, annihilation) = fermion.unwrap_or_default();
+    result.fermion_creation.push(creation);
+    result.fermion_annihilation.push(annihilation);
+    result.boson_present.push(boson.is_some());
+    result.boson_blocks.push(boson.unwrap_or_default());
+    result.qubit_codes.push(qubit);
+    result.mapped_present.push(mapped.is_some());
+    result.mapped_codes.push(mapped.unwrap_or_default());
+    result.qudit_present.push(qudit.is_some());
+    result.qudit_triples.push(qudit.unwrap_or_default());
     result.coefficients.push(coefficient);
 }
 
