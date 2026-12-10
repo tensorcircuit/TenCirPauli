@@ -663,6 +663,10 @@ def _restrict_u1(
     term_count: Optional[int] = None,
     storage: U1Storage = "lazy",
 ) -> U1RestrictedOperator:
+    if sector.nqubits != operator.nqubits:
+        raise ValueError(
+            f"expected sector for {operator.nqubits} qubits, got {sector.nqubits}"
+        )
     if storage not in {"lazy", "eager"}:
         raise ValueError("storage must be either 'eager' or 'lazy'")
     from .charge import AdditiveCharge

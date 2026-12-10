@@ -649,9 +649,9 @@ class _StructuredOperator:
         from .mapping import _pauli_axis_descriptor
 
         canonical_u1 = _canonical_u1_sector(sector)
-        if canonical_u1 is not None and all(
-            axis.domain == "qubit" for axis in self.space._axes
-        ):
+        if canonical_u1 is not None:
+            if self.space != sector.space:
+                raise ValueError("operator and charge sector layouts are incompatible")
             if not isinstance(self._native_handle, _native.NativeHybridOperatorHandle):
                 raise RuntimeError(
                     "qubit structured operators require a native hybrid handle"
