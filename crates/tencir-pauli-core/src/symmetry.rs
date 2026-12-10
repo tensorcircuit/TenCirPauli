@@ -369,9 +369,9 @@ impl Z2TaperingPlan {
                     3 => {
                         sign *= self.row_signs[index];
                         let combination = &self.row_combinations[index];
-                        for generator_index in 0..self.generators.len() {
+                        for (generator_index, &sector_sign) in self.sector.iter().enumerate() {
                             if get_bit(combination, generator_index) {
-                                sign *= self.sector[generator_index];
+                                sign *= sector_sign;
                             }
                         }
                     }
