@@ -286,6 +286,30 @@ def test_majorana_mapping_and_reusable_plan_metadata() -> None:
     assert compiled.basis_ordering == "qubit0_msb_matrix"
 
 
+@pytest.mark.parametrize("name", ["parity", "bravyi_kitaev"])
+@pytest.mark.parametrize("qubit_axis", [0, 1, 2])
+def test_hybrid_encoding_follows_tensor_axes(name: str, qubit_axis: int) -> None:
+    fermion = tcp.OperatorSpace(fermions=1).fermion
+    factors = [fermion.create(0), fermion.annihilate(0)]
+    factors.insert(qubit_axis, tcp.OperatorSpace(qubits=1).qubit.y(0))
+    operator = factors[0].tensor_product(factors[1]).tensor_product(factors[2])
+    plan = tcp.FermionQubitMapping.from_name(name, 2)
+
+    # Encode the two fermions in their own Fock space, then put the physical
+    # qubit back in its tensor-product position on both matrix axes.
+    encoding = np.kron(_encoded_basis_permutation(plan), np.eye(2))
+    axes = [0, 1]
+    axes.insert(qubit_axis, 2)
+    permutation = axes + [axis + 3 for axis in axes]
+    encoding = encoding.reshape((2,) * 6).transpose(permutation).reshape(8, 8)
+    raw = operator.compile("dense", mapping="jordan_wigner")
+    expected = encoding @ raw @ encoding.conj().T
+    mapped = operator.map_fermions(plan)
+    assert isinstance(mapped, tcp.PauliOperator)
+    np.testing.assert_allclose(mapped.dense(), expected)
+    np.testing.assert_allclose(operator.compile("dense", mapping=name), expected)
+
+
 def test_mapping_plan_and_mapped_output_ignore_advisory_memory_limits() -> None:
     assert tcp.FermionQubitMapping.parity(8, max_bytes=1).n_modes == 8
     plan = tcp.FermionQubitMapping.bravyi_kitaev(2)

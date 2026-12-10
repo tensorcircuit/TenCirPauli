@@ -746,6 +746,29 @@ class _StructuredOperator:
                 )
         return HybridOperator._from_terms(space, terms, max_bytes=max_bytes)
 
+    def _map_hybrid_fermions(
+        self, plan: Optional[_native.NativeMappingPlan], max_bytes: Optional[int]
+    ) -> Union["HybridOperator", PauliOperator]:
+        handle = self._native_handle
+        if not isinstance(handle, _native.NativeHybridOperatorHandle):
+            raise RuntimeError("HybridOperator must retain a native hybrid handle")
+        if handle.has_mixed_fermion_roles():
+            raise ValueError(
+                "cannot map a term containing both raw and mapped fermion factors"
+            )
+        budget = _effective_max_bytes(max_bytes)
+        result = handle.jordan_wigner(budget)
+        # Keep physical qubits separate until the fermion encoding is complete.
+        if plan is not None:
+            result = plan.transform_hybrid_handle(result, budget)
+        if not self.space.bosons and not self.space.qudits:
+            from .mapping import _pauli_axis_descriptor
+
+            return PauliOperator._from_native_handle(
+                result.to_pauli(_pauli_axis_descriptor(self.space), budget)
+            )
+        return _hybrid_from_native(self.space, result, type(self))
+
     def map_fermions(
         self,
         mapping: Union[str, "FermionQubitMapping"] = "jordan_wigner",
@@ -787,25 +810,8 @@ class _StructuredOperator:
         if self.space.fermions == 0:
             return self
         handle = self._native_handle
-        if isinstance(handle, _native.NativeHybridOperatorHandle):
-            if handle.has_mixed_fermion_roles():
-                raise ValueError(
-                    "cannot map a term containing both raw and mapped fermion factors"
-                )
-            if self._domain == "hybrid":
-                result = handle.jordan_wigner(_effective_max_bytes(max_bytes))
-                if all(
-                    axis.domain in ("fermion", "qubit") for axis in self.space._axes
-                ):
-                    from .mapping import _pauli_axis_descriptor
-
-                    return PauliOperator._from_native_handle(
-                        result.to_pauli(
-                            _pauli_axis_descriptor(self.space),
-                            _effective_max_bytes(max_bytes),
-                        )
-                    )
-                return _hybrid_from_native(self.space, result, type(self))
+        if self._domain == "hybrid":
+            return self._map_hybrid_fermions(None, max_bytes)
         if isinstance(handle, _native.NativeFermionOperatorHandle):
             return PauliOperator._from_native_handle(
                 handle.jordan_wigner(_effective_max_bytes(max_bytes))

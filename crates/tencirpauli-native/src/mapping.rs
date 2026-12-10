@@ -66,22 +66,6 @@ impl NativeMappingPlan {
         Ok(NativePauliOperatorHandle::from_operator(operator))
     }
 
-    fn transform_pauli_handle_prefix(
-        &self,
-        py: Python<'_>,
-        handle: &NativePauliOperatorHandle,
-        prefix_length: usize,
-        max_bytes: u128,
-    ) -> PyResult<NativePauliOperatorHandle> {
-        let operator = py
-            .allow_threads(|| {
-                self.plan
-                    .map_pauli_operator_prefix(handle.core(), prefix_length, max_bytes)
-            })
-            .map_err(map_error)?;
-        Ok(NativePauliOperatorHandle::from_operator(operator))
-    }
-
     fn transform_majorana_handle(
         &self,
         py: Python<'_>,
