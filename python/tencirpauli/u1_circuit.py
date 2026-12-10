@@ -619,7 +619,7 @@ class U1Circuit:
             ) -> Any:
                 del checkpoint_interval
                 value, gradient = plan._native.value_and_grad_handle(
-                    initial_state, native_observable, parameters
+                    initial_state, native_observable, plan._params(parameters)
                 )
                 return type("_Result", (), {"value": value, "gradient": gradient})()
 

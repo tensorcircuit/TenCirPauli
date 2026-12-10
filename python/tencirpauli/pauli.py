@@ -819,10 +819,6 @@ class PauliOperator:
         _validate_max_bytes(max_bytes)
         if not isinstance(sector, U1Sector):
             raise TypeError(f"expected U1Sector, got {type(sector).__name__}")
-        if sector.nqubits != self.nqubits:
-            raise ValueError(
-                f"expected sector for {self.nqubits} qubits, got {sector.nqubits}"
-            )
         return _restrict_u1(
             self, sector, max_bytes, term_count=self.term_count, storage=storage
         )
