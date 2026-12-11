@@ -99,8 +99,8 @@ fn check_operator_bytes(
         .ok_or(PauliError::Overflow { context })?
         / 64;
     let bytes_per_entry = (word_count as u128)
-        .checked_mul(16)
-        .and_then(|value| value.checked_add(16))
+        .checked_mul((2 * std::mem::size_of::<u64>()) as u128)
+        .and_then(|value| value.checked_add(std::mem::size_of::<PauliTerm>() as u128))
         .ok_or(PauliError::Overflow { context })?;
     let requested = entries
         .max(1)
