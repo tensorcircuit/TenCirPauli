@@ -197,3 +197,16 @@ def test_wide_sector_complex_directed_hopping_crosses_a_limb_boundary() -> None:
         [actual[key] for key in sorted(actual)],
         [reference[key] for key in sorted(reference)],
     )
+
+
+@pytest.mark.parametrize(("width", "particles"), [(0, 0), (5, 3), (65, 64), (129, 1)])
+def test_public_sector_basis_states_match_canonical_ranks(
+    width: int, particles: int
+) -> None:
+    sector = tcp.U1Sector(width, particles)
+    output = sector.basis_states(max_bytes=sector.dimension * width)
+    expected = [sector.unrank(i) for i in range(sector.dimension)]
+    np.testing.assert_array_equal(
+        output, np.asarray(expected, dtype=np.uint8).reshape(sector.dimension, width)
+    )
+    assert not output.flags.writeable

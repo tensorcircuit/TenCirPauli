@@ -401,16 +401,17 @@ pub(crate) fn pauli_restrict_u1_lazy_handle(
     Ok(NativeU1LazyMvpPlan { plan })
 }
 
-#[pyfunction]
+#[pyfunction(signature = (nqubits, particle_number, max_bytes, qubit_order=false))]
 pub(crate) fn u1_basis_words<'py>(
     py: Python<'py>,
     nqubits: usize,
     particle_number: usize,
     max_bytes: usize,
+    qubit_order: bool,
 ) -> PyResult<(usize, usize, Bound<'py, PyArray1<u64>>)> {
     let (dimension, word_count, words) = py.allow_threads(|| {
         let sector = U1Sector::new(nqubits, particle_number).map_err(map_error)?;
-        if nqubits <= 64 {
+        if nqubits <= 64 && !qubit_order {
             let basis = sector.basis_words(max_bytes as u128).map_err(map_error)?;
             let words = basis
                 .into_iter()

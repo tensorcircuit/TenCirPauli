@@ -115,6 +115,12 @@ def test_native_backed_pauli_term_materialization(
     assert result[-1]
 
 
+def test_public_pauli_commutator(benchmark: BenchmarkFixture) -> None:
+    a, b = make_workload(16, 64)
+    result = benchmark(a.commutator, b)
+    assert result == a.multiply(b).add(b.multiply(a).scale(-1))
+
+
 def test_native_pauli_tensor_product(benchmark: BenchmarkFixture) -> None:
     left, right = make_workload(16, 64)
     result = benchmark(left.tensor_product, right)
