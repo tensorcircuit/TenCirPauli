@@ -221,9 +221,11 @@ class U1Sector:
             max_bytes,
             "U1 basis states",
         )
-        result = np.asarray(
-            [self.unrank(index) for index in range(self.dimension)], dtype=np.uint8
-        ).reshape((self.dimension, self.nqubits))
+        # The legacy packed export uses computational integers at narrow widths.
+        # Request qubit-ordered bits here so every width unpacks the same way.
+        packed = self._basis_words(None, qubit_order=True)
+        octets = packed.astype("<u8", copy=False).view(np.uint8)
+        result = np.unpackbits(octets, axis=1, count=self.nqubits, bitorder="little")
         result.flags.writeable = False
         return cast(np.ndarray[Any, Any], result)
 
@@ -232,8 +234,16 @@ class U1Sector:
     ) -> np.ndarray[Any, Any]:
         """Return the advanced packed ``uint64`` U(1) basis representation."""
         _validate_max_bytes(max_bytes)
+        return self._basis_words(max_bytes, qubit_order=False)
+
+    def _basis_words(
+        self, max_bytes: Optional[int], *, qubit_order: bool
+    ) -> np.ndarray[Any, Any]:
         dimension, word_count, values = _native.u1_basis_words(
-            self.nqubits, self.particle_number, _effective_max_bytes(max_bytes)
+            self.nqubits,
+            self.particle_number,
+            _effective_max_bytes(max_bytes),
+            qubit_order,
         )
         result = np.asarray(values, dtype=np.uint64).reshape((dimension, word_count))
         result.flags.writeable = False

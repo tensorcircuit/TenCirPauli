@@ -882,6 +882,7 @@ def u1_basis_words(
     nqubits: int,
     particle_number: int,
     max_bytes: int,
+    qubit_order: bool = False,
 ) -> tuple[int, int, UInt64Array]: ...
 def u1_circuit_plan(
     nqubits: int,
