@@ -1137,6 +1137,56 @@ def test_weyl_structural_phases_adjoint_commutation_and_hermiticity(
     np.testing.assert_allclose(hermitian.compile("dense"), reconstructed)
 
 
+@pytest.mark.parametrize("domain", ["boson", "hybrid_boson", "hybrid_fermion", "weyl"])
+def test_adjoint_restores_canonical_order(domain: str) -> None:
+    if domain == "boson":
+        left = tcp.BosonOperator.from_terms(1, [(((0, "annihilate"),), 1.0)])
+        right = tcp.BosonOperator.from_terms(1, [(((0, "create"),), 1.0)])
+    elif domain == "weyl":
+        left = tcp.QuditWeylOperator.from_terms(3, [(((0, 1, 0),), 1.0)], n_sites=1)
+        right = tcp.QuditWeylOperator.from_terms(3, [(((0, 2, 0),), 1.0)], n_sites=1)
+    else:
+        factory = (
+            tcp.OperatorSpace(bosons=1).boson
+            if domain == "hybrid_boson"
+            else tcp.OperatorSpace(fermions=1).fermion
+        )
+        left, right = factory.annihilate(0), factory.create(0)
+    operator = left + 2 * right
+    adjoint = operator.adjoint()
+    expected = 2 * left + right
+    assert adjoint == expected
+    assert hash(adjoint) == hash(expected)
+    summed = operator + adjoint
+    assert summed.term_count == 2
+    assert summed == 3 * left + 3 * right
+    assert summed.is_hermitian()
+    assert adjoint.adjoint() == operator
+
+
+def test_adjoint_restores_canonical_order_with_mixed_weyl_phases() -> None:
+    space = tcp.OperatorSpace(fermions=2, bosons=1, qubits=1, qudits=(3,))
+    first = (
+        space.fermion.annihilate(0)
+        * space.boson.create(0)
+        * space.qubit.y(0)
+        * space.qudit.weyl(0, 1, 2)
+    )
+    second = (
+        space.fermion.create(1)
+        * space.boson.annihilate(0)
+        * space.qubit.z(0)
+        * space.qudit.weyl(0, 2, 2)
+    )
+    operator = (1 + 2j) * first - 3j * second
+    adjoint = operator.adjoint()
+    assert adjoint == (1 - 2j) * first.adjoint() + 3j * second.adjoint()
+    matrix = operator.compile("dense", boson_cutoffs={0: 1})
+    np.testing.assert_allclose(
+        adjoint.compile("dense", boson_cutoffs={0: 1}), matrix.conj().T, atol=1e-12
+    )
+
+
 def test_fermion_products_adjoint_commutator_and_dense_reference() -> None:
     space = tcp.OperatorSpace(fermions=2)
     create = space.fermion.create(0)

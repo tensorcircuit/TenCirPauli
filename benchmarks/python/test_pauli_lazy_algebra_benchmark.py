@@ -113,3 +113,9 @@ def test_native_backed_pauli_term_materialization(
 
     result = benchmark(run)
     assert result[-1]
+
+
+def test_public_pauli_commutator(benchmark: BenchmarkFixture) -> None:
+    a, b = make_workload(16, 64)
+    result = benchmark(a.commutator, b)
+    assert result == a.multiply(b).add(b.multiply(a).scale(-1))

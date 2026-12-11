@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import tencirpauli as tcp
+from tencirpauli import advanced
 
 
 def test_pauli_import_and_readback_are_numeric_and_immutable() -> None:
@@ -51,6 +52,30 @@ def test_clifford_frame_import_and_numeric_estimators() -> None:
         ),
         [3.0, 0.0],
     )
+
+
+@pytest.mark.parametrize(("dagger", "sign"), [(False, 1), (True, -1)])
+def test_stabilizer_forward_phase_gates(dagger: bool, sign: int) -> None:
+    tape = advanced.GateTape(1)
+    tape.h(0)
+    (tape.sdg if dagger else tape.s)(0)
+    x, z, signs = tcp.StabilizerState.from_clifford_tape(tape).to_tableau()
+    # H followed by S (Sdg) prepares the +1 (-1) eigenstate of Y.
+    np.testing.assert_array_equal(x, [[1]])
+    np.testing.assert_array_equal(z, [[1]])
+    np.testing.assert_array_equal(signs, [sign])
+
+
+def test_stabilizer_forward_phase_through_cnot() -> None:
+    tape = advanced.GateTape(2)
+    tape.h(0)
+    tape.s(0)
+    tape.cnot(0, 1)
+    x, z, signs = tcp.StabilizerState.from_clifford_tape(tape).to_tableau()
+    # (|00> + i|11>) / sqrt(2) is stabilized by +Y0 X1 and +Z0 Z1.
+    np.testing.assert_array_equal(x, [[3], [0]])
+    np.testing.assert_array_equal(z, [[1], [3]])
+    np.testing.assert_array_equal(signs, [1, 1])
 
 
 def test_seeded_sampling_roundtrips_and_stabilizer_fidelity() -> None:

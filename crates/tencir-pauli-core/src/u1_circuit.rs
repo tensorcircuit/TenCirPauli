@@ -323,24 +323,10 @@ impl U1CircuitPlan {
         }
         let dimension = sector.dimension()?;
         let word_count = sector.word_count();
-        let basis_count = dimension
-            .checked_mul(word_count)
-            .ok_or(PauliError::Overflow {
-                context: "sizing U1 circuit occupation metadata",
-            })?;
-        let basis_bytes = (basis_count as u128)
-            .checked_mul(size_of::<u64>() as u128)
-            .ok_or(PauliError::Overflow {
-                context: "estimating U1 circuit occupation metadata",
-            })?;
-        check_budget(basis_bytes, max_bytes)?;
-        let mut basis_words = vec![0_u64; basis_count];
-        for index in 0..dimension {
-            sector.unrank_into(
-                index as u64,
-                &mut basis_words[index * word_count..(index + 1) * word_count],
-            )?;
-        }
+        let basis_words = sector
+            .basis_words_packed(max_bytes.unwrap_or(u128::MAX))?
+            .words;
+        let basis_bytes = std::mem::size_of_val(basis_words.as_slice()) as u128;
 
         let mut pair_maps = HashMap::<(usize, usize), Arc<[PairIndex]>>::new();
         let mut diagonal_indices = HashMap::<(usize, usize), Arc<[usize]>>::new();

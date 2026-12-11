@@ -253,8 +253,10 @@ impl U1Sector {
             })?;
         check_allocation(bytes, max_bytes)?;
         let mut words = vec![0_u64; count];
-        for index in 0..dimension {
-            self.unrank_into(index as u64, &mut words[index * word_count..][..word_count])?;
+        let mut basis = U1BasisIterator::new(self);
+        for row in words.chunks_mut(word_count.max(1)) {
+            basis.packed_words_to(row);
+            basis.advance();
         }
         Ok(PackedU1Basis {
             dimension: self.dimension,
