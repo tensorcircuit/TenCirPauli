@@ -4,7 +4,7 @@ use std::hash::{Hash, Hasher};
 use rustc_hash::FxHashMap;
 
 use crate::error::PauliError;
-use crate::scalar::{hash_complex, is_exact_zero, Complex64};
+use crate::scalar::{deterministic_sum, hash_complex, is_exact_zero, Complex64};
 use crate::word::{PauliPhase, PauliWord};
 
 /// A coefficient-bearing canonical Pauli term.
@@ -31,6 +31,10 @@ pub struct Canonicalization {
 pub struct PauliOperator {
     pub(crate) nqubits: usize,
     pub(crate) terms: Vec<PauliTerm>,
+}
+
+fn add_phased_product(values: &mut Vec<Complex64>, phase: PauliPhase, product: Complex64) {
+    values.push(product * phase.as_complex());
 }
 
 fn canonicalize(
@@ -296,6 +300,23 @@ impl PauliOperator {
 
     /// Multiply two operators with a checked product workspace estimate.
     pub fn multiply_with_limit(&self, other: &Self, max_bytes: u128) -> Result<Self, PauliError> {
+        self.pair_product(
+            other,
+            max_bytes,
+            None,
+            add_phased_product,
+            deterministic_sum,
+        )
+    }
+
+    fn pair_product<T: Default>(
+        &self,
+        other: &Self,
+        max_bytes: u128,
+        commuting: Option<bool>,
+        accumulate: impl Fn(&mut T, PauliPhase, Complex64),
+        reduce: impl Fn(T) -> Complex64,
+    ) -> Result<Self, PauliError> {
         self.ensure_compatible(other)?;
         let pair_count =
             self.terms
@@ -310,22 +331,27 @@ impl PauliOperator {
             max_bytes,
             "estimating Pauli operator product",
         )?;
-        let mut aggregate = FxHashMap::<PauliWord, Vec<Complex64>>::default();
+        let mut aggregate = FxHashMap::<PauliWord, T>::default();
         for left in &self.terms {
             for right in &other.terms {
+                if let Some(commuting) = commuting {
+                    if left.word.commutes_with(&right.word)? != commuting {
+                        continue;
+                    }
+                }
                 let (word, phase) = left.word.multiply(&right.word)?;
-                let coefficient = left.coefficient * right.coefficient * phase.as_complex();
-                aggregate.entry(word).or_default().push(coefficient);
+                accumulate(
+                    aggregate.entry(word).or_default(),
+                    phase,
+                    left.coefficient * right.coefficient,
+                );
             }
         }
         let mut ordered = aggregate.into_iter().collect::<Vec<_>>();
         ordered.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         let mut terms = Vec::with_capacity(ordered.len());
-        for (word, mut values) in ordered {
-            values.sort_by_key(|value| (value.re.to_bits(), value.im.to_bits()));
-            let coefficient = values
-                .into_iter()
-                .fold(Complex64::default(), |sum, value| sum + value);
+        for (word, values) in ordered {
+            let coefficient = reduce(values);
             if !is_exact_zero(coefficient) {
                 terms.push(PauliTerm { word, coefficient });
             }
@@ -343,11 +369,20 @@ impl PauliOperator {
 
     /// Compute `[self, other]` with checked intermediate estimates.
     pub fn commutator_with_limit(&self, other: &Self, max_bytes: u128) -> Result<Self, PauliError> {
-        self.multiply_with_limit(other, max_bytes)?.add_with_limit(
-            &other
-                .multiply_with_limit(self, max_bytes)?
-                .scale(Complex64::new(-1.0, 0.0))?,
+        self.pair_product(
+            other,
             max_bytes,
+            Some(false),
+            |groups: &mut [Vec<Complex64>; 2], phase, product| match phase {
+                PauliPhase::PlusI => groups[0].push(product),
+                PauliPhase::MinusI => groups[1].push(product),
+                _ => unreachable!("anticommuting Pauli words have an imaginary product phase"),
+            },
+            |[positive, negative]| {
+                // Reversing the operands swaps the two multisets, including duplicates.
+                let difference = deterministic_sum(positive) - deterministic_sum(negative);
+                Complex64::new(-2.0 * difference.im, 2.0 * difference.re)
+            },
         )
     }
 
@@ -362,8 +397,9 @@ impl PauliOperator {
         other: &Self,
         max_bytes: u128,
     ) -> Result<Self, PauliError> {
-        self.multiply_with_limit(other, max_bytes)?
-            .add_with_limit(&other.multiply_with_limit(self, max_bytes)?, max_bytes)
+        self.pair_product(other, max_bytes, Some(true), add_phased_product, |values| {
+            deterministic_sum(values) * 2.0
+        })
     }
 
     /// Return the adjoint operator.
