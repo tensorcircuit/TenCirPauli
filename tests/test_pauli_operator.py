@@ -41,6 +41,22 @@ def test_batch_canonicalization_retains_mapping_and_exact_zero_key() -> None:
     assert result.phase_multipliers == (PauliPhase.PLUS_ONE,) * 4
 
 
+@pytest.mark.parametrize("row", [[], (), "", np.array([], dtype=np.uint8)])
+def test_empty_pauli_row_obeys_declared_width(row: object) -> None:
+    with pytest.raises(ValueError):
+        PauliOperator.canonicalize_batch(3, [(row, 2)])
+    with pytest.raises(ValueError):
+        PauliOperator.from_terms(3, [(row, 2)])
+    result = PauliOperator.canonicalize_batch(0, [(row, 2), (row, -0.5j)])
+    assert result.canonical_structures == ((),)
+    assert result.coefficients == (2 - 0.5j,)
+    assert result.input_to_canonical == (0, 0)
+
+
+def test_empty_batch_accepts_nonzero_width() -> None:
+    assert PauliOperator.canonicalize_batch(3, []).canonical_structures == ()
+
+
 def test_random_operator_algebra_matches_numpy_dense_reference() -> None:
     rng = np.random.default_rng(20260801)
     for nqubits in range(4):
