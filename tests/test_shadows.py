@@ -187,6 +187,30 @@ def test_energy_variance_accepts_hermitian_square_roundoff() -> None:
     )
 
 
+@pytest.mark.parametrize("n", [52, 53, 64, 129])
+@pytest.mark.parametrize("bell", [False, True])
+def test_wide_clifford_marginal_retains_identity(n: int, bell: bool) -> None:
+    tape = advanced.GateTape(n)
+    if bell:
+        tape.h(0)
+        tape.cnot(0, 1)
+    x, z, signs = tcp.StabilizerState.from_clifford_tape(tape).to_tableau()
+    outcomes = np.zeros((2, 2, n), dtype=np.uint8)
+    if not bell:
+        # Opposite Z eigenvalues within each setting must cancel before scaling.
+        outcomes[:, 1, 0] = 1
+    shots = tcp.Snapshots.from_clifford_measurements(
+        np.tile(x, (2, 1)),
+        np.tile(z, (2, 1)),
+        np.tile(signs, (2, 1)),
+        outcomes,
+        nqubits=n,
+    )
+    np.testing.assert_array_equal(shots.rdm(subsystem_to_keep=[0]), np.eye(2) / 2)
+    np.testing.assert_array_equal(shots.rdm(subsystem_to_keep=[]), [[1]])
+    assert shots.renyi_entropy(subsystem_to_keep=[0]) == pytest.approx(np.log(2))
+
+
 def test_shadow_renyi_workspace_guard_precedes_large_materialization() -> None:
     snapshots = tcp.Snapshots.from_pauli_measurements(
         np.full((2, 16), 3, dtype=np.uint8),
