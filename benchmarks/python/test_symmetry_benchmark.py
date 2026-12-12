@@ -418,3 +418,12 @@ def test_public_sector_basis_states(benchmark: BenchmarkFixture) -> None:
     sector = U1Sector(20, 3)
     states = benchmark(sector.basis_states)
     np.testing.assert_array_equal(states[440], sector.unrank(440))
+
+
+def test_wide_z_parity_analysis(benchmark: BenchmarkFixture) -> None:
+    n = 65
+    op = PauliOperator.from_terms(n, [("Z" * n, 1)])
+    result = benchmark(op.find_z2_symmetries)
+    assert [word.to_string() for word in result.generators] == [
+        "I" * q + "Z" + "I" * (n - 1 - q) for q in reversed(range(n))
+    ]

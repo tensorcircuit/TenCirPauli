@@ -95,15 +95,7 @@ pub fn find_z2_symmetries(
         .collect::<Result<Vec<_>, _>>()?;
     candidates.sort_unstable();
 
-    let candidate_bits = candidates
-        .iter()
-        .map(|word| word_bits(word, nqubits))
-        .collect::<Vec<_>>();
-    let selected_bits = select_isotropic_basis(candidate_bits, variable_count);
-    let mut generators = selected_bits
-        .into_iter()
-        .map(|bits| bits_to_word(&bits, nqubits))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut generators = select_isotropic_basis(candidates)?;
     generators.sort_unstable();
 
     // The null-space construction is exact, but retain a final semantic gate
@@ -665,66 +657,33 @@ fn nullspace(rows: &mut [Vec<u64>], variable_count: usize) -> (Vec<Vec<u64>>, us
     gf2::null_space(rows, variable_count)
 }
 
-fn symplectic(left: &[u64], right: &[u64], nqubits: usize) -> bool {
-    let mut value = false;
-    for qubit in 0..nqubits {
-        value ^= get_bit(left, qubit) && get_bit(right, nqubits + qubit);
-        value ^= get_bit(left, nqubits + qubit) && get_bit(right, qubit);
-    }
-    value
-}
-
 fn is_independent(vectors: &[Vec<u64>], variable_count: usize) -> bool {
     gf2::rank(vectors, variable_count) == vectors.len()
 }
 
-fn select_isotropic_basis(vectors: Vec<Vec<u64>>, variable_count: usize) -> Vec<Vec<u64>> {
-    fn recurse(
-        vectors: Vec<Vec<u64>>,
-        nqubits: usize,
-        variable_count: usize,
-        output: &mut Vec<Vec<u64>>,
-    ) {
-        let Some(first) = vectors
-            .iter()
-            .find(|vector| vector.iter().any(|&word| word != 0))
-        else {
-            return;
-        };
-        let first = first.clone();
-        output.push(first.clone());
-        let partner = vectors
-            .iter()
-            .find(|vector| symplectic(&first, vector, nqubits))
-            .cloned();
-        let mut projected = Vec::new();
-        for vector in vectors {
-            if vector == first {
-                continue;
-            }
-            let mut value = vector;
-            if let Some(partner) = &partner {
-                if symplectic(&first, &value, nqubits) {
-                    xor_assign(&mut value, partner);
+fn select_isotropic_basis(candidates: Vec<PauliWord>) -> Result<Vec<PauliWord>, PauliError> {
+    let mut remaining = candidates.into_iter();
+    let mut generators = Vec::new();
+    while let Some(first) = remaining.next() {
+        let mut partner: Option<PauliWord> = None;
+        let mut projected = Vec::with_capacity(remaining.len());
+        for mut candidate in remaining {
+            if !first.commutes_with(&candidate)? {
+                if let Some(partner) = &partner {
+                    xor_assign(&mut candidate.x_words, &partner.x_words);
+                    xor_assign(&mut candidate.z_words, &partner.z_words);
+                } else {
+                    partner = Some(candidate);
+                    continue;
                 }
             }
-            if value.iter().any(|&word| word != 0) {
-                let mut trial = output.clone();
-                trial.extend(projected.iter().cloned());
-                trial.push(value.clone());
-                if is_independent(&trial, variable_count) {
-                    projected.push(value);
-                }
-            }
+            projected.push(candidate);
         }
-        recurse(projected, nqubits, variable_count, output);
+        // Adding the partner to other basis rows is an elementary row
+        // operation. Removing the partner preserves independence and leaves
+        // every retained row commuting with the selected generator.
+        generators.push(first);
+        remaining = projected.into_iter();
     }
-
-    if variable_count == 0 {
-        return Vec::new();
-    }
-    let nqubits = variable_count / 2;
-    let mut output = Vec::new();
-    recurse(vectors, nqubits, variable_count, &mut output);
-    output
+    Ok(generators)
 }
