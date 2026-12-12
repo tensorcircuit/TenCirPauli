@@ -1,6 +1,7 @@
+use numpy::ndarray::{Dimension, Ix1, Ix2, Ix3};
 use numpy::{
-    Complex64 as NumpyComplex128, PyArray1, PyArray2, PyArray3, PyArrayMethods, PyReadonlyArray1,
-    PyReadonlyArray2, PyReadonlyArray3, PyUntypedArrayMethods,
+    Complex64 as NumpyComplex128, Element, PyArray, PyArray1, PyArray2, PyArray3, PyArrayMethods,
+    PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3, PyUntypedArrayMethods,
 };
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
@@ -9,6 +10,24 @@ use tencir_pauli_core::{SnapshotProtocol, Snapshots, StabilizerState};
 use crate::convert::map_error;
 use crate::operator::NativePauliOperatorHandle;
 use crate::propagation::NativeGateTape;
+
+// A reshaped one-dimensional array exposes a NumPy view. Allocate its final shape
+// so the public array owns an independent buffer and the copy can release the GIL.
+fn owned_snapshot_array<'py, T: Element + Copy + Send + Sync, D: Dimension>(
+    py: Python<'py>,
+    values: &[T],
+    shape: D,
+) -> PyResult<Bound<'py, PyArray<T, D>>> {
+    let array = PyArray::<T, D>::zeros(py, shape, false);
+    {
+        let mut writable = array.readwrite();
+        let target = writable
+            .as_slice_mut()
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        py.allow_threads(|| target.copy_from_slice(values));
+    }
+    Ok(array)
+}
 
 #[pyclass(module = "tencirpauli._native")]
 pub(crate) struct NativeSnapshotsHandle {
@@ -69,12 +88,12 @@ impl NativeSnapshotsHandle {
         let Some((bases, outcomes)) = self.snapshots.pauli_arrays() else {
             return Err(PyValueError::new_err("snapshot protocol is not pauli"));
         };
-        let base_array = PyArray1::from_slice(py, bases)
-            .reshape((self.nsettings(), self.nqubits()))
-            .map_err(|_| PyValueError::new_err("Pauli basis shape overflow"))?;
-        let outcome_array = PyArray1::from_slice(py, outcomes)
-            .reshape((self.nsettings(), self.repeats(), self.nqubits()))
-            .map_err(|_| PyValueError::new_err("Pauli outcome shape overflow"))?;
+        let base_array = owned_snapshot_array(py, bases, Ix2(self.nsettings(), self.nqubits()))?;
+        let outcome_array = owned_snapshot_array(
+            py,
+            outcomes,
+            Ix3(self.nsettings(), self.repeats(), self.nqubits()),
+        )?;
         Ok((base_array, outcome_array))
     }
 
@@ -98,18 +117,14 @@ impl NativeSnapshotsHandle {
             .nsettings()
             .checked_mul(self.nqubits())
             .ok_or_else(|| PyOverflowError::new_err("Clifford frame row count overflow"))?;
-        let x_array = PyArray1::from_slice(py, frame_x)
-            .reshape((rows, word_count))
-            .map_err(|_| PyValueError::new_err("Clifford X frame shape overflow"))?;
-        let z_array = PyArray1::from_slice(py, frame_z)
-            .reshape((rows, word_count))
-            .map_err(|_| PyValueError::new_err("Clifford Z frame shape overflow"))?;
-        let sign_array = PyArray1::from_slice(py, signs)
-            .reshape((self.nsettings(), self.nqubits()))
-            .map_err(|_| PyValueError::new_err("Clifford sign shape overflow"))?;
-        let outcome_array = PyArray1::from_slice(py, outcomes)
-            .reshape((self.nsettings(), self.repeats(), self.nqubits()))
-            .map_err(|_| PyValueError::new_err("Clifford outcome shape overflow"))?;
+        let x_array = owned_snapshot_array(py, frame_x, Ix2(rows, word_count))?;
+        let z_array = owned_snapshot_array(py, frame_z, Ix2(rows, word_count))?;
+        let sign_array = owned_snapshot_array(py, signs, Ix2(self.nsettings(), self.nqubits()))?;
+        let outcome_array = owned_snapshot_array(
+            py,
+            outcomes,
+            Ix3(self.nsettings(), self.repeats(), self.nqubits()),
+        )?;
         Ok((
             x_array,
             z_array,
@@ -255,20 +270,18 @@ impl NativeStabilizerStateHandle {
     fn tableau<'py>(
         &self,
         py: Python<'py>,
-    ) -> (
+    ) -> PyResult<(
         Bound<'py, PyArray2<u64>>,
         Bound<'py, PyArray2<u64>>,
         Bound<'py, PyArray1<i8>>,
-    ) {
-        let (x, z, signs) = self.state.to_tableau();
-        let word_count = self.nqubits().div_ceil(64);
-        let x_array = PyArray1::from_vec(py, x)
-            .reshape((self.nqubits(), word_count))
-            .expect("validated tableau shape");
-        let z_array = PyArray1::from_vec(py, z)
-            .reshape((self.nqubits(), word_count))
-            .expect("validated tableau shape");
-        (x_array, z_array, PyArray1::from_vec(py, signs))
+    )> {
+        let (x, z, signs) = py.allow_threads(|| self.state.to_tableau());
+        let shape = Ix2(self.nqubits(), self.nqubits().div_ceil(64));
+        Ok((
+            owned_snapshot_array(py, &x, shape)?,
+            owned_snapshot_array(py, &z, shape)?,
+            owned_snapshot_array(py, &signs, Ix1(self.nqubits()))?,
+        ))
     }
 }
 
