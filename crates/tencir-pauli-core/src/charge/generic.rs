@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use crate::fermion_mask::ContiguousFermionAction;
 use rayon::prelude::*;
 
 /// One exact, aggregated component-local transition.  The table belongs to a
@@ -635,31 +634,6 @@ fn build_contiguous_local_aggregate_executor(
     }))
 }
 
-fn fixed_population_actions(
-    layout: &PreparedChargeTransitionPlanLayout,
-    sites: usize,
-) -> Option<Vec<(Option<ContiguousFermionAction>, Complex64)>> {
-    let mut actions = Vec::with_capacity(layout.schedules.len());
-    for schedule in &layout.schedules {
-        if schedule.zero {
-            continue;
-        }
-        if !schedule.boson_blocks.is_empty()
-            || !schedule.qubit_ops.is_empty()
-            || !schedule.mapped_ops.is_empty()
-            || !schedule.qudit_ops.is_empty()
-        {
-            return None;
-        }
-        let action = match &schedule.fermion {
-            Some(mask) => Some(mask.contiguous_public_action_in(sites)?),
-            None => None,
-        };
-        actions.push((action, schedule.coefficient));
-    }
-    Some(actions)
-}
-
 /// Apply a one-component contiguous binary fixed-population layout directly
 /// in its compact occupation word representation. The layout proof and the
 /// shared Fermion descriptor are the only selectors: no physical-family name
@@ -684,23 +658,39 @@ fn try_apply_contiguous_fixed_population_into(
     if index.dimension() != state.len() || index.sites() > usize::BITS as usize {
         return Ok(false);
     }
-    let Some(actions) = fixed_population_actions(layout, index.sites()) else {
+    if layout.schedules.iter().any(|schedule| {
+        !schedule.boson_blocks.is_empty()
+            || !schedule.qubit_ops.is_empty()
+            || !schedule.mapped_ops.is_empty()
+            || !schedule.qudit_ops.is_empty()
+            || (!schedule.zero
+                && schedule.fermion.as_ref().is_some_and(|mask| {
+                    mask.mode_axes.len() != index.sites()
+                        || mask.contiguous_public_action().is_none()
+                }))
+    }) {
         return Ok(false);
-    };
+    }
 
     let apply_one = |(destination_rank, destination_value): (usize, &mut Complex64)| {
         let destination = index.unrank_contiguous_binary_word(destination_rank)?;
         let mut total = Complex64::new(0.0, 0.0);
-        for &(action, coefficient) in &actions {
-            if let Some(action) = action {
+        for schedule in &layout.schedules {
+            if schedule.zero {
+                continue;
+            }
+            if let Some(mask) = schedule.fermion.as_ref() {
+                let action = mask
+                    .contiguous_public_action()
+                    .expect("contiguous fixed-population eligibility was checked");
                 let source = action.source_for_destination(destination);
-                let Some(amplitude) = action.amplitude(source, coefficient) else {
+                let Some(amplitude) = action.amplitude(source, schedule.coefficient) else {
                     continue;
                 };
                 let source_rank = index.rank_contiguous_binary_word(source)?;
                 total += amplitude * state[source_rank];
             } else {
-                total += coefficient * state[destination_rank];
+                total += schedule.coefficient * state[destination_rank];
             }
         }
         *destination_value = total;
@@ -749,9 +739,18 @@ fn try_apply_contiguous_fixed_population_pair_into(
     if total_dimension != state.len() || total_sites > usize::BITS as usize {
         return Ok(false);
     }
-    let Some(actions) = fixed_population_actions(layout, total_sites) else {
+    if layout.schedules.iter().any(|schedule| {
+        !schedule.boson_blocks.is_empty()
+            || !schedule.qubit_ops.is_empty()
+            || !schedule.mapped_ops.is_empty()
+            || !schedule.qudit_ops.is_empty()
+            || (!schedule.zero
+                && schedule.fermion.as_ref().is_some_and(|mask| {
+                    mask.mode_axes.len() != total_sites || mask.contiguous_public_action().is_none()
+                }))
+    }) {
         return Ok(false);
-    };
+    }
     let right_mask = if right.sites() == usize::BITS as usize {
         usize::MAX
     } else {
@@ -764,10 +763,16 @@ fn try_apply_contiguous_fixed_population_pair_into(
         let destination = (left.unrank_contiguous_binary_word(left_rank)? << right.sites())
             | right.unrank_contiguous_binary_word(right_rank)?;
         let mut total = Complex64::new(0.0, 0.0);
-        for &(action, coefficient) in &actions {
-            if let Some(action) = action {
+        for schedule in &layout.schedules {
+            if schedule.zero {
+                continue;
+            }
+            if let Some(mask) = schedule.fermion.as_ref() {
+                let action = mask
+                    .contiguous_public_action()
+                    .expect("contiguous fixed-population eligibility was checked");
                 let source = action.source_for_destination(destination);
-                let Some(amplitude) = action.amplitude(source, coefficient) else {
+                let Some(amplitude) = action.amplitude(source, schedule.coefficient) else {
                     continue;
                 };
                 let source_left_rank = left.rank_contiguous_binary_word(source >> right.sites())?;
@@ -780,7 +785,7 @@ fn try_apply_contiguous_fixed_population_pair_into(
                     })?;
                 total += amplitude * state[source_rank];
             } else {
-                total += coefficient * state[destination_rank];
+                total += schedule.coefficient * state[destination_rank];
             }
         }
         *destination_value = total;
