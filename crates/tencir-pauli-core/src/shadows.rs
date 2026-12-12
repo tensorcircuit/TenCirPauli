@@ -307,37 +307,39 @@ impl StabilizerState {
             });
         }
         let mut state = Self::zero_state(tape.nqubits())?;
-        for operation in tape.operations() {
-            match &operation.kind {
-                GateKind::Clifford1 { gate, wire } => {
-                    // The propagation helper computes U† P U. Evolve stabilizers
-                    // forward as U P U† by passing the inverse gate.
-                    let inverse = match gate {
-                        Clifford1::S => Clifford1::Sdg,
-                        Clifford1::Sdg => Clifford1::S,
-                        Clifford1::X | Clifford1::Y | Clifford1::Z | Clifford1::H => *gate,
-                    };
-                    for generator in &mut state.generators {
-                        let mut key = PackedKey::from_word(&generator.word(state.nqubits)?);
-                        let multiplier = apply_clifford1_in_place(&mut key, inverse, *wire);
-                        generator.sign *= if multiplier < 0.0 { -1 } else { 1 };
-                        *generator = signed_from_key(&key, state.nqubits, generator.sign)?;
+        if tape.operations().is_empty() {
+            return Ok(state);
+        }
+        for generator in &mut state.generators {
+            let mut key = PackedKey::from_word(&generator.word(state.nqubits)?);
+            for operation in tape.operations() {
+                let multiplier = match &operation.kind {
+                    GateKind::Clifford1 { gate, wire } => {
+                        // The propagation helper computes U† P U. Evolve stabilizers
+                        // forward as U P U† by passing the inverse gate.
+                        let inverse = match gate {
+                            Clifford1::S => Clifford1::Sdg,
+                            Clifford1::Sdg => Clifford1::S,
+                            Clifford1::X | Clifford1::Y | Clifford1::Z | Clifford1::H => *gate,
+                        };
+                        apply_clifford1_in_place(&mut key, inverse, *wire)
                     }
-                }
-                GateKind::Clifford2 { gate, wire0, wire1 } => {
-                    for generator in &mut state.generators {
-                        let mut key = PackedKey::from_word(&generator.word(state.nqubits)?);
-                        let multiplier = apply_clifford2_in_place(&mut key, *gate, *wire0, *wire1);
-                        generator.sign *= if multiplier < 0.0 { -1 } else { 1 };
-                        *generator = signed_from_key(&key, state.nqubits, generator.sign)?;
+                    GateKind::Clifford2 { gate, wire0, wire1 } => {
+                        apply_clifford2_in_place(&mut key, *gate, *wire0, *wire1)
                     }
-                }
-                _ => {
-                    return Err(PauliError::UnsupportedCircuitGate {
-                        context: "StabilizerState supports only X/Y/Z/H/S/Sdg/CNOT/CZ/SWAP",
-                    })
+                    _ => {
+                        return Err(PauliError::UnsupportedCircuitGate {
+                            context: "StabilizerState supports only X/Y/Z/H/S/Sdg/CNOT/CZ/SWAP",
+                        })
+                    }
+                };
+                if multiplier < 0.0 {
+                    generator.sign = -generator.sign;
                 }
             }
+            let word = key.to_word(state.nqubits)?;
+            generator.x_words = word.x_words;
+            generator.z_words = word.z_words;
         }
         Ok(state)
     }
@@ -468,14 +470,6 @@ impl StabilizerSpan {
 fn signed_identity(nqubits: usize) -> SignedPauli {
     let words = vec![0; packed_word_count(nqubits)];
     SignedPauli::new(nqubits, &words, &words, 1).expect("zero-width identity is valid")
-}
-
-fn signed_from_key(key: &PackedKey, nqubits: usize, sign: i8) -> Result<SignedPauli, PauliError> {
-    let codes = (0..nqubits)
-        .map(|qubit| key.code_at(qubit))
-        .collect::<Vec<_>>();
-    let word = PauliWord::from_codes(nqubits, &codes)?;
-    SignedPauli::from_word(&word, sign)
 }
 
 fn validate_generator_set(nqubits: usize, generators: &[SignedPauli]) -> Result<(), PauliError> {

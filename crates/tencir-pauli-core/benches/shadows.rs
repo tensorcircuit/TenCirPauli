@@ -2,13 +2,35 @@ use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use tencir_pauli_core::{
-    Complex64, PauliOperator, PauliWord, SnapshotProtocol, Snapshots, StabilizerState,
+    Clifford1, Clifford2, Complex64, GateOperation, PauliOperator, PauliWord, PropagationTape,
+    SnapshotProtocol, Snapshots, StabilizerState,
 };
 
 fn basis_state(nqubits: usize) -> Vec<Complex64> {
     let mut state = vec![Complex64::default(); 1usize << nqubits];
     state[0] = Complex64::new(1.0, 0.0);
     state
+}
+
+fn benchmark_clifford_tape(criterion: &mut Criterion) {
+    let mut group = criterion.benchmark_group("shadows/clifford_tape");
+    for (n, depth) in [(16, 4), (64, 4), (129, 2)] {
+        let mut ops = Vec::new();
+        for layer in 0..depth {
+            for q in 0..n {
+                let gate = [Clifford1::H, Clifford1::S, Clifford1::Sdg][(layer + q) % 3];
+                ops.push(GateOperation::clifford1(n, gate, q).unwrap());
+            }
+            for q in (layer % 2..n - 1).step_by(2) {
+                ops.push(GateOperation::clifford2(n, Clifford2::Cnot, q, q + 1).unwrap());
+            }
+        }
+        let tape = PropagationTape::new(n, ops, None).unwrap();
+        group.bench_with_input(BenchmarkId::from_parameter(n), &tape, |b, input| {
+            b.iter(|| StabilizerState::from_tape(black_box(input)).unwrap())
+        });
+    }
+    group.finish();
 }
 
 fn benchmark_sampling(criterion: &mut Criterion) {
@@ -117,6 +139,7 @@ fn benchmark_dense_target_fidelity(criterion: &mut Criterion) {
 
 criterion_group!(
     benches,
+    benchmark_clifford_tape,
     benchmark_sampling,
     benchmark_stabilizer_and_estimators,
     benchmark_dense_target_fidelity
