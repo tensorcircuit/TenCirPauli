@@ -238,3 +238,15 @@ def test_invalid_shadow_inputs_fail_at_the_boundary() -> None:
             np.zeros((1, 1, 1), dtype=np.uint8),
             nqubits=1,
         )
+
+
+def test_shadow_bound_strided_integer_codes_keep_range_and_width() -> None:
+    rows = np.array([[0, 7, 1, 7], [2, 9, 3, 9]], dtype=np.int64)[:, ::2]
+    words = (tcp.PauliWord.from_string("IX"), tcp.PauliWord.from_string("YZ"))
+    assert tcp.shadow_bound(rows, 0.5) == tcp.shadow_bound(words, 0.5)
+    assert tcp.shadow_bound(np.empty((2, 0), dtype=np.uint8), 0.5) == tcp.shadow_bound(
+        (tcp.PauliWord(0, (), ()),) * 2, 0.5
+    )
+    for invalid in (-1, 256):
+        with pytest.raises(ValueError):
+            tcp.shadow_bound(np.array([[invalid]], dtype=np.int64), 0.5)
