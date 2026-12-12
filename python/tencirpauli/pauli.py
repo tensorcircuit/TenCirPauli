@@ -1161,6 +1161,8 @@ def _normalize_code_array_inputs(
             np.empty(0, dtype=np.complex128),
         )
     if all(isinstance(value, (tuple, list)) and len(value) == 0 for value, _ in terms):
+        if nqubits != 0:
+            return None
         return _normalize_code_arrays(
             cast(
                 Sequence[Sequence[int]],
