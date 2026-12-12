@@ -99,8 +99,8 @@ fn check_operator_bytes(
         .ok_or(PauliError::Overflow { context })?
         / 64;
     let bytes_per_entry = (word_count as u128)
-        .checked_mul(16)
-        .and_then(|value| value.checked_add(16))
+        .checked_mul((2 * std::mem::size_of::<u64>()) as u128)
+        .and_then(|value| value.checked_add(std::mem::size_of::<PauliTerm>() as u128))
         .ok_or(PauliError::Overflow { context })?;
     let requested = entries
         .max(1)
@@ -296,6 +296,39 @@ impl PauliOperator {
     /// Multiply two canonical operators with exact Pauli phases.
     pub fn multiply(&self, other: &Self) -> Result<Self, PauliError> {
         self.multiply_with_limit(other, u128::MAX)
+    }
+
+    /// Tensor product in canonical order with the left operand's qubits first.
+    pub fn tensor_product(&self, other: &Self, max_bytes: u128) -> Result<Self, PauliError> {
+        let context = "sizing a Pauli tensor product";
+        let nqubits = self
+            .nqubits
+            .checked_add(other.nqubits)
+            .ok_or(PauliError::Overflow { context })?;
+        let count = self
+            .terms
+            .len()
+            .checked_mul(other.terms.len())
+            .ok_or(PauliError::Overflow { context })?;
+        check_operator_bytes(count as u128, nqubits, max_bytes, context)?;
+        let mut terms = Vec::with_capacity(count);
+        // Each concatenation has a unique left/right split. Lexicographic input
+        // order is already the canonical order of the product.
+        for left in &self.terms {
+            for right in &other.terms {
+                let coefficient = left.coefficient * right.coefficient;
+                if !coefficient.re.is_finite() || !coefficient.im.is_finite() {
+                    return Err(PauliError::NonFiniteCoefficient { index: terms.len() });
+                }
+                if !is_exact_zero(coefficient) {
+                    terms.push(PauliTerm {
+                        word: left.word.concatenate(&right.word, nqubits),
+                        coefficient,
+                    });
+                }
+            }
+        }
+        Ok(Self { nqubits, terms })
     }
 
     /// Multiply two operators with a checked product workspace estimate.

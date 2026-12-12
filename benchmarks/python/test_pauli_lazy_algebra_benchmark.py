@@ -119,3 +119,13 @@ def test_public_pauli_commutator(benchmark: BenchmarkFixture) -> None:
     a, b = make_workload(16, 64)
     result = benchmark(a.commutator, b)
     assert result == a.multiply(b).add(b.multiply(a).scale(-1))
+
+
+def test_native_pauli_tensor_product(benchmark: BenchmarkFixture) -> None:
+    left, right = make_workload(16, 64)
+    result = benchmark(left.tensor_product, right)
+    assert result.term_count == left.term_count * right.term_count
+    first = result.terms[0]
+    a, b = left.terms[0], right.terms[0]
+    assert first.word.to_string() == a.word.to_string() + b.word.to_string()
+    assert first.coefficient == a.coefficient * b.coefficient

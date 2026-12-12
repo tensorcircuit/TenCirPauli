@@ -110,6 +110,9 @@ class NativePauliOperatorHandle:
     def multiply(
         self, other: "NativePauliOperatorHandle", max_bytes: int
     ) -> "NativePauliOperatorHandle": ...
+    def tensor_product(
+        self, other: "NativePauliOperatorHandle", max_bytes: int
+    ) -> "NativePauliOperatorHandle": ...
     def commutator(
         self, other: "NativePauliOperatorHandle", max_bytes: int
     ) -> "NativePauliOperatorHandle": ...

@@ -109,6 +109,31 @@ impl PauliWord {
         Self::from_words(nqubits, x_words, z_words)
     }
 
+    pub(crate) fn concatenate(&self, other: &Self, nqubits: usize) -> Self {
+        let append = |left: &[u64], right: &[u64]| {
+            let mut words = vec![0; packed_word_count(nqubits)];
+            words[..left.len()].copy_from_slice(left);
+            let offset = self.nqubits / 64;
+            let shift = self.nqubits % 64;
+            if shift == 0 {
+                words[offset..].copy_from_slice(right);
+            } else {
+                for (index, &word) in right.iter().enumerate() {
+                    words[offset + index] |= word << shift;
+                    if let Some(next) = words.get_mut(offset + index + 1) {
+                        *next = word >> (64 - shift);
+                    }
+                }
+            }
+            words
+        };
+        Self {
+            nqubits,
+            x_words: append(&self.x_words, &other.x_words),
+            z_words: append(&self.z_words, &other.z_words),
+        }
+    }
+
     /// Return the number of qubits represented by the word.
     pub fn nqubits(&self) -> usize {
         self.nqubits
