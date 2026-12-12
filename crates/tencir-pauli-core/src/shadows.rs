@@ -1540,11 +1540,18 @@ impl Snapshots {
         let shot_count = self.shots()? as f64;
         for setting in 0..self.nsettings() {
             for repeat in 0..self.repeats() {
-                let matrix = self.snapshot_rdm(setting, repeat, keep)?;
+                let matrix = self.snapshot_rdm_component(setting, repeat, keep)?;
                 for (target, value) in result.iter_mut().zip(matrix) {
-                    *target += value / shot_count;
+                    *target += value;
                 }
             }
+        }
+        let (scale, offset) = self.rdm_weights(dimension)?;
+        for value in &mut result {
+            *value *= scale / shot_count;
+        }
+        for index in (0..output_count).step_by(dimension + 1) {
+            result[index].re += offset;
         }
         Ok((keep.len(), result))
     }
@@ -1580,6 +1587,7 @@ impl Snapshots {
                         context: "estimating Renyi-2 workspace",
                     })?;
                 check_limit(workspace, max_bytes)?;
+                let (scale, offset) = self.rdm_weights(dimension)?;
                 let mut block_purities = Vec::with_capacity(blocks);
                 let mut start = 0usize;
                 for block in 0..blocks {
@@ -1591,9 +1599,9 @@ impl Snapshots {
                         for repeat in 0..self.repeats() {
                             for (target, value) in matrix
                                 .iter_mut()
-                                .zip(self.snapshot_rdm(setting, repeat, keep)?)
+                                .zip(self.snapshot_rdm_component(setting, repeat, keep)?)
                             {
-                                *target += value / self.repeats() as f64;
+                                *target += value;
                             }
                         }
                         for (target, entry) in sum.iter_mut().zip(&matrix) {
@@ -1601,10 +1609,12 @@ impl Snapshots {
                         }
                         diagonal += trace_product(&matrix, &matrix);
                     }
-                    block_purities.push(
-                        (trace_product(&sum, &sum) - diagonal)
-                            / (size as f64 * (size as f64 - 1.0)),
-                    );
+                    // For Clifford frames the omitted identity contributes 1/d
+                    // to each pair, and its cross terms with traceless parts vanish.
+                    let pairs = size as f64 * (size as f64 - 1.0);
+                    let cross = (trace_product(&sum, &sum) - diagonal) / pairs;
+                    let factor = scale / self.repeats() as f64;
+                    block_purities.push(offset + cross * factor * factor);
                     start += size;
                 }
                 let purity = median_scalar(&block_purities);
@@ -1884,7 +1894,22 @@ impl Snapshots {
         })
     }
 
-    fn snapshot_rdm(
+    // A local Pauli snapshot is already normalized. For Clifford snapshots,
+    // restore I/d only after the traceless contributions have been reduced.
+    fn rdm_weights(&self, dimension: usize) -> Result<(f64, f64), PauliError> {
+        if self.protocol() == SnapshotProtocol::Pauli {
+            return Ok((1.0, 0.0));
+        }
+        let scale = 2.0_f64.powi(self.nqubits() as i32) + 1.0;
+        if !scale.is_finite() {
+            return Err(PauliError::Overflow {
+                context: "computing Clifford shadow scale",
+            });
+        }
+        Ok((scale, 1.0 / dimension as f64))
+    }
+
+    fn snapshot_rdm_component(
         &self,
         setting: usize,
         repeat: usize,
@@ -1908,7 +1933,7 @@ impl Snapshots {
             }
             SnapshotData::Clifford { .. } => {
                 let snapshot = self.snapshot_stabilizer(setting, repeat)?;
-                stabilizer_rdm(&snapshot, keep)
+                traceless_stabilizer_rdm(&snapshot, keep)
             }
         }
     }
@@ -2673,7 +2698,10 @@ fn add_pauli_matrix(
     Ok(())
 }
 
-fn stabilizer_rdm(state: &StabilizerState, keep: &[usize]) -> Result<Vec<Complex64>, PauliError> {
+fn traceless_stabilizer_rdm(
+    state: &StabilizerState,
+    keep: &[usize],
+) -> Result<Vec<Complex64>, PauliError> {
     validate_subsystem(state.nqubits, keep)?;
     let dimension = checked_dimension(keep.len(), "computing stabilizer RDM dimension")?;
     let mut kept = vec![false; state.nqubits];
@@ -2711,7 +2739,8 @@ fn stabilizer_rdm(state: &StabilizerState, keep: &[usize]) -> Result<Vec<Complex
     }
     let group_count = 1usize << nullspace.len();
     let mut rho = vec![Complex64::default(); dimension * dimension];
-    for mask in 0..group_count {
+    // Mask zero is the identity, accounted for separately by rdm_weights.
+    for mask in 1..group_count {
         let mut product = signed_identity(state.nqubits);
         for (basis_index, coefficients) in nullspace.iter().enumerate() {
             if mask & (1usize << basis_index) == 0 {
@@ -2737,15 +2766,6 @@ fn stabilizer_rdm(state: &StabilizerState, keep: &[usize]) -> Result<Vec<Complex
             product.sign,
             1.0 / dimension as f64,
         )?;
-    }
-    let dimension_full = checked_dimension(state.nqubits, "computing Clifford shadow dimension")?;
-    let traced_dimension = dimension_full / dimension;
-    let scale = dimension_full as f64 + 1.0;
-    for (index, value) in rho.iter_mut().enumerate() {
-        *value *= scale;
-        if index / dimension == index % dimension {
-            *value -= traced_dimension as f64;
-        }
     }
     Ok(rho)
 }
