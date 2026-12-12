@@ -9,6 +9,26 @@ import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
 
 import tencirpauli as tcp
+from tencirpauli import advanced
+
+
+@pytest.mark.parametrize("n, depth", [(16, 4), (64, 4), (129, 2)])
+def test_clifford_tape_tableau(benchmark: BenchmarkFixture, n: int, depth: int) -> None:
+    def build():
+        tape = advanced.GateTape(n)
+        gates = (tape.h, tape.s, tape.sdg)
+        for layer in range(depth):
+            for q in range(n):
+                gates[(q + layer) % 3](q)
+            for q in range(layer % 2, n - 1, 2):
+                tape.cnot(q, q + 1)
+        return tcp.StabilizerState.from_clifford_tape(tape).to_tableau()
+
+    x, z, signs = benchmark(build)
+    ref_x, ref_z, ref_signs = build()
+    np.testing.assert_array_equal(x, ref_x)
+    np.testing.assert_array_equal(z, ref_z)
+    np.testing.assert_array_equal(signs, ref_signs)
 
 
 def _state(nqubits: int) -> np.ndarray[object, object]:
