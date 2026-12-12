@@ -73,6 +73,25 @@ fn benchmark_stabilizer_and_estimators(criterion: &mut Criterion) {
             },
         );
     }
+    let n = 12;
+    let repeats = 32;
+    let z: Vec<_> = (0..n).map(|q| 1_u64 << q).collect();
+    let snapshots = Snapshots::from_clifford_measurements(
+        1,
+        n,
+        repeats,
+        &vec![0; n],
+        &z,
+        &vec![1; n],
+        &vec![0; n * repeats],
+        u128::MAX,
+    )
+    .unwrap();
+    let observable =
+        PauliOperator::from_terms(n, &[vec![3; n]], &[Complex64::new(1.0, 0.0)]).unwrap();
+    group.bench_function("repeated_clifford_expectation", |bencher| {
+        bencher.iter(|| black_box(snapshots.expectation(black_box(&observable), 1, false)))
+    });
     group.finish();
 }
 

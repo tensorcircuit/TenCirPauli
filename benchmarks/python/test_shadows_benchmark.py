@@ -274,3 +274,20 @@ def test_dense_target_fidelity(benchmark: BenchmarkFixture, nqubits: int) -> Non
             "thread_count": int(os.environ.get("RAYON_NUM_THREADS", "1")),
         }
     )
+
+
+@pytest.mark.parametrize("repeats", [1, 32])
+def test_clifford_expectation_repeated_outcomes(
+    benchmark: BenchmarkFixture, repeats: int
+) -> None:
+    n, settings = 12, 32
+    frames = np.tile(1 << np.arange(n, dtype=np.uint64), settings)[:, None]
+    signs = np.ones((settings, n), dtype=np.int8)
+    outcomes = np.zeros((settings, repeats, n), dtype=np.uint8)
+    outcomes[:, 1::2, 0] = 1
+    shots = tcp.Snapshots.from_clifford_measurements(
+        np.zeros_like(frames), frames, signs, outcomes, nqubits=n
+    )
+    op = tcp.PauliOperator.from_terms(n, [("Z" + "I" * (n - 1), 1), ("I" * n, 0.25)])
+    expected = (2**n + 1 if repeats == 1 else 0) + 0.25
+    assert benchmark(shots.expectation, op) == pytest.approx(expected)
