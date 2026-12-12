@@ -141,6 +141,37 @@ def test_dense_target_fidelity_handles_arbitrary_target_states() -> None:
         )
 
 
+@pytest.mark.parametrize("n", [50, 51, 65])
+@pytest.mark.parametrize("repeats", [1, 2])
+def test_clifford_constants_survive_balanced_signs(n: int, repeats: int) -> None:
+    x, z, signs = tcp.StabilizerState.zero_state(n).to_tableau()
+    outcomes = np.zeros((4, repeats, n), dtype=np.uint8)
+    if repeats == 1:
+        outcomes[1::2, :, 0] = 1
+    else:
+        outcomes[:, 1, 0] = 1
+    shots = tcp.Snapshots.from_clifford_measurements(
+        np.tile(x, (4, 1)),
+        np.tile(z, (4, 1)),
+        np.tile(signs, (4, 1)),
+        outcomes,
+        nqubits=n,
+    )
+    ident = tcp.PauliOperator.from_terms(n, [("I" * n, 0.25)])
+    spin = tcp.PauliOperator.from_terms(n, [("Z" + "I" * (n - 1), 1)])
+    shifted = spin + ident
+    assert shots.expectation(shifted) == 0.25
+    assert shots.expectation(shifted, blocks=4) == 0.25
+    np.testing.assert_array_equal(
+        shots.estimate_many([shifted, spin, ident], blocks=2, return_blocks=True),
+        [[0.25, 0.0, 0.25], [0.25, 0.0, 0.25]],
+    )
+    if repeats == 2:
+        # The per-setting mean spin vanishes and Z squared is the identity.
+        assert shots.energy_variance(shifted) == 1.0
+    assert shots.energy_variance(ident) == 0.0
+
+
 def test_blocks_and_shadow_bound_contracts() -> None:
     bases = np.full((4, 1), 3, dtype=np.uint8)
     outcomes = np.zeros((4, 1, 1), dtype=np.uint8)
