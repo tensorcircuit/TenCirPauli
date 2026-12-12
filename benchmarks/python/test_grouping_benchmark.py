@@ -107,3 +107,11 @@ def test_public_qwc_reconstruction(benchmark: BenchmarkFixture) -> None:
         }
     )
     assert result.shape == (bits.shape[0], len(grouping.groups[0]))
+
+
+def test_public_dsatur_grouping(benchmark: BenchmarkFixture) -> None:
+    op = make_operator(512)
+    grouped = benchmark(op.group_commuting, algorithm="dsatur")
+    assert sorted(v for group in grouped.groups for v in group) == list(
+        range(op.term_count)
+    )

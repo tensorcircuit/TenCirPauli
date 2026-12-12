@@ -172,3 +172,15 @@ def test_bounded_dense_and_streaming_compatibility_kernels_agree() -> None:
         operator.compatibility_matrix(mode="general", max_entries=1)
     with pytest.raises(MemoryError, match="requested"):
         operator.incompatibility_edges(mode="qubit_wise", max_edges=0)
+
+
+def test_dsatur_uses_more_than_one_color_word() -> None:
+    from itertools import product
+
+    operator = PauliOperator.from_terms(
+        4, [("".join(word), 1.0) for word in product("XYZ", repeat=4)]
+    )
+    # Distinct full-support strings always disagree on at least one local basis.
+    assert operator.group_commuting(algorithm="dsatur").groups == tuple(
+        (i,) for i in range(81)
+    )
