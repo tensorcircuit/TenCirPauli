@@ -1165,6 +1165,19 @@ impl Snapshots {
         }
     }
 
+    // Canonical terms are sorted, so a constant, if present, comes first.
+    // Clifford setting values omit it until after all linear reductions.
+    fn clifford_offset(&self, operator: &PauliOperator) -> f64 {
+        if self.protocol() != SnapshotProtocol::Clifford {
+            return 0.0;
+        }
+        operator
+            .terms()
+            .first()
+            .filter(|term| term.word.weight() == 0)
+            .map_or(0.0, |term| term.coefficient.re)
+    }
+
     fn setting_values<'a, I>(&self, operators: I) -> Result<Vec<f64>, PauliError>
     where
         I: IntoIterator<Item = &'a PauliOperator> + Clone,
@@ -1267,22 +1280,14 @@ impl Snapshots {
                         };
                         let span = StabilizerSpan::new(&snapshot.generators, snapshot.nqubits);
                         for (operator_index, operator) in operators.clone().enumerate() {
-                            let value = operator
-                                .terms()
-                                .iter()
-                                .map(|term| {
-                                    Ok(term.coefficient.re
-                                        * if term.word.weight() == 0 {
-                                            1.0
-                                        } else {
-                                            (2.0f64.powi(*nqubits as i32) + 1.0)
-                                                * snapshot
-                                                    .expectation_word_with_span(&term.word, &span)?
-                                        })
-                                })
-                                .collect::<Result<Vec<_>, PauliError>>()?
-                                .into_iter()
-                                .sum::<f64>();
+                            let mut value = 0.0;
+                            for term in operator.terms() {
+                                if term.word.weight() != 0 {
+                                    value += term.coefficient.re
+                                        * (2.0f64.powi(*nqubits as i32) + 1.0)
+                                        * snapshot.expectation_word_with_span(&term.word, &span)?;
+                                }
+                            }
                             values[setting * operator_count + operator_index] +=
                                 value / *repeats as f64;
                         }
@@ -1480,9 +1485,7 @@ impl Snapshots {
         blocks: usize,
         return_blocks: bool,
     ) -> Result<Vec<f64>, PauliError> {
-        validate_linear_blocks(self.nsettings(), blocks)?;
-        let setting_values = self.setting_values(operators.iter())?;
-        self.reduce_estimates(setting_values, operators.len(), blocks, return_blocks)
+        self.reduce_estimates(operators.iter(), blocks, return_blocks)
     }
 
     pub fn estimate_many_refs(
@@ -1491,24 +1494,35 @@ impl Snapshots {
         blocks: usize,
         return_blocks: bool,
     ) -> Result<Vec<f64>, PauliError> {
-        validate_linear_blocks(self.nsettings(), blocks)?;
-        let setting_values = self.setting_values(operators.iter().copied())?;
-        self.reduce_estimates(setting_values, operators.len(), blocks, return_blocks)
+        self.reduce_estimates(operators.iter().copied(), blocks, return_blocks)
     }
 
-    fn reduce_estimates(
+    fn reduce_estimates<'a>(
         &self,
-        setting_values: Vec<f64>,
-        operator_count: usize,
+        operators: impl ExactSizeIterator<Item = &'a PauliOperator> + Clone,
         blocks: usize,
         return_blocks: bool,
     ) -> Result<Vec<f64>, PauliError> {
-        let block_values = block_means(&setting_values, self.nsettings(), operator_count, blocks)?;
-        if return_blocks {
-            Ok(block_values)
+        validate_linear_blocks(self.nsettings(), blocks)?;
+        let count = operators.len();
+        let settings = self.setting_values(operators.clone())?;
+        let means = block_means(&settings, self.nsettings(), count, blocks)?;
+        let mut result = if return_blocks {
+            means
         } else {
-            Ok(median_columns(&block_values, blocks, operator_count))
+            median_columns(&means, blocks, count)
+        };
+        // Adding the constant before averaging opposite 2^n-scale estimates
+        // can round it away, including when taking an even-sized median.
+        if self.protocol() == SnapshotProtocol::Clifford {
+            for (column, operator) in operators.enumerate() {
+                let offset = self.clifford_offset(operator);
+                for value in result[column..].iter_mut().step_by(count) {
+                    *value += offset;
+                }
+            }
         }
+        Ok(result)
     }
 
     pub fn energy(
@@ -1701,6 +1715,18 @@ impl Snapshots {
         if !hamiltonian.is_hermitian(0.0) {
             return Err(PauliError::NonHermitianExpectation);
         }
+        // Variance is invariant under H -> H - cI. Center before squaring
+        // so the cross-setting products never contain the discarded offset.
+        let centered;
+        let hamiltonian = if self.clifford_offset(hamiltonian) != 0.0 {
+            centered = PauliOperator {
+                nqubits: hamiltonian.nqubits(),
+                terms: hamiltonian.terms()[1..].to_vec(),
+            };
+            &centered
+        } else {
+            hamiltonian
+        };
         let mut square = hamiltonian.multiply_with_limit(hamiltonian, max_bytes)?;
         // H is exactly Hermitian, so H^2 has real Pauli coefficients. Generic
         // multiplication can leave imaginary roundoff from anticommuting pairs.
@@ -1725,7 +1751,7 @@ impl Snapshots {
             values.push(second_value - cross_square);
             start = end;
         }
-        Ok(median_scalar(&values))
+        Ok(median_scalar(&values) + self.clifford_offset(&square))
     }
 
     pub fn fidelity(
