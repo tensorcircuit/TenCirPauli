@@ -274,3 +274,18 @@ def test_dense_target_fidelity(benchmark: BenchmarkFixture, nqubits: int) -> Non
             "thread_count": int(os.environ.get("RAYON_NUM_THREADS", "1")),
         }
     )
+
+
+@pytest.mark.parametrize("n, terms, repeats", [(4, 1, 1), (32, 32, 1), (32, 32, 32)])
+def test_local_pauli_repeated_observables(
+    benchmark: BenchmarkFixture, n: int, terms: int, repeats: int
+) -> None:
+    rows = np.full((32, n), 3, dtype=np.uint8)
+    outcomes = np.zeros((32, repeats, n), dtype=np.uint8)
+    outcomes[:, 1::2, 0] = 1
+    snapshots = tcp.Snapshots.from_pauli_measurements(rows, outcomes)
+    operator = tcp.PauliOperator.from_terms(
+        n, [("I" * q + "Z" + "I" * (n - q - 1), 1.0) for q in range(terms)]
+    )
+    expected = 3 * terms if repeats == 1 else 3 * (terms - 1)
+    assert benchmark(snapshots.expectation, operator) == pytest.approx(expected)
