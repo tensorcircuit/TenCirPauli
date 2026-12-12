@@ -11,6 +11,33 @@ from pytest_benchmark.fixture import BenchmarkFixture
 from tencirpauli import PauliOperator
 
 
+@pytest.mark.parametrize(
+    "n, operation", [(128, "add"), (256, "add"), (128, "commutator")]
+)
+def test_local_code_array_algebra(
+    benchmark: BenchmarkFixture, n: int, operation: str
+) -> None:
+    def inputs(offset: int):
+        codes = np.zeros((4 * n, n), dtype=np.uint8)
+        for i in range(4 * n):
+            q = i % n
+            codes[i, q] = 1 + (i // n) % 3
+            codes[i, (q + 1 + i // n) % n] = 1 + (i // n + offset) % 3
+        return codes, np.array([complex(1 + i % 11 / 4, i % 2) for i in range(4 * n)])
+
+    left, right = inputs(0), inputs(1)
+    apply = PauliOperator.add if operation == "add" else PauliOperator.commutator
+
+    def evaluate() -> PauliOperator:
+        return apply(
+            PauliOperator.from_code_arrays(*left),
+            PauliOperator.from_code_arrays(*right),
+        )
+
+    expected = evaluate()
+    assert benchmark(evaluate) == expected
+
+
 def make_terms(count: int) -> Tuple[Tuple[Tuple[int, ...], complex], ...]:
     """Make a deterministic duplicate-heavy eight-qubit workload."""
     return tuple(
