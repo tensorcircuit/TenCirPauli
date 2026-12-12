@@ -711,9 +711,10 @@ pub(super) fn apply_compiled_charge_schedule(
         if input >= qudit_dimension {
             return Err(invalid_sector());
         }
-        let exponent = (u128::from(phase_power) * u128::from(input)) % u128::from(qudit_dimension);
-        let angle = 2.0 * std::f64::consts::PI * exponent as f64 / qudit_dimension as f64;
-        value *= Complex64::from_polar(1.0, angle);
+        value *= crate::weyl_phase(
+            u128::from(phase_power) * u128::from(input),
+            u128::from(qudit_dimension),
+        );
         destination[axis] = (input + u64::from(shift)) % qudit_dimension;
     }
     if value.re == 0.0 && value.im == 0.0 {

@@ -297,6 +297,53 @@ def test_qudit_charge_analysis_keeps_exact_cancellation() -> None:
     )
 
 
+@pytest.mark.parametrize("storage", ["lazy", "eager"])
+def test_qudit_phase_sum_cancels_leakage_before_sector_selection(storage: str) -> None:
+    space = tcp.OperatorSpace(qudits=(4, 4))
+    charge = tcp.AdditiveCharge(space, qudits={0: 1, 1: 1})
+    w = space.qudit.weyl
+    terms = [0.25 * (-1) ** k * w(0, 2, k) * w(1, 2, -k % 4) for k in range(4)]
+    op = terms[0] + terms[1] + terms[2] + terms[3]
+    # Only b-a = 2 (mod 4) survives the phase sum. The two levels swap.
+    ref = np.zeros((16, 16), dtype=np.int64)
+    for a in range(4):
+        b = (a + 2) % 4
+        ref[4 * b + a, 4 * a + b] = 1
+    np.testing.assert_array_equal(op.compile("dense"), ref)
+    assert op.analyze_charge(charge).commutator_term_count == 0
+    assert op.adjoint().conserves(charge)
+    assert not (op + 1e-12 * w(0, 2, 0)).conserves(charge)
+    sector = charge.sector(2)
+    ids = [4 * a + b for a, b in _selected_basis(sector)]
+    projected = ref[np.ix_(ids, ids)]
+    restricted = op.restrict_charge(sector, storage=storage)
+    np.testing.assert_array_equal(restricted.dense(), projected)
+    state = np.array([2j, -1, 3 - 4j])
+    np.testing.assert_array_equal(
+        restricted.mvp_plan(storage=storage).apply(state), projected @ state
+    )
+
+
+@pytest.mark.parametrize("d, weight", [(3, 2), (4, 6)])
+def test_qudit_wrap_can_balance_fermion_creation(d: int, weight: int) -> None:
+    space = tcp.OperatorSpace(fermions=1, qudits=(d,))
+    shift = space.qudit.weyl(0, d - 1, 0)
+    assert (
+        shift.analyze_charge(
+            tcp.AdditiveCharge(space, qudits={0: 1})
+        ).commutator_term_count
+        == d - 1
+    )
+    # The phase sum projects the input onto level zero, then shifts to d-1.
+    for k in range(1, d):
+        shift = shift + space.qudit.weyl(0, d - 1, k)
+    op = space.fermion.create(0) * shift
+    assert op.conserves(tcp.AdditiveCharge(space, fermions={0: weight}, qudits={0: 1}))
+    assert not op.conserves(
+        tcp.AdditiveCharge(space, fermions={0: -weight}, qudits={0: 1})
+    )
+
+
 def test_qudit_charge_metadata_participates_in_mixed_factorized_sector() -> None:
     space = tcp.OperatorSpace(fermions=1, qudits=(3,))
     charge = tcp.AdditiveCharge(space, qudits={0: 1})

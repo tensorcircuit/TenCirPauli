@@ -247,10 +247,8 @@ pub(super) fn compile_mvp_operations(
                     }
                     2 => {
                         for (digit, value) in local_table.iter_mut().enumerate() {
-                            let b_digit = (q as u128 * digit as u128) % table_len as u128;
-                            let angle =
-                                2.0 * std::f64::consts::PI * b_digit as f64 / table_len as f64;
-                            *value = Complex64::from_polar(1.0, angle);
+                            *value =
+                                crate::weyl_phase(q as u128 * digit as u128, table_len as u128);
                         }
                     }
                     _ => unreachable!("only Boson and Weyl operations have local tables"),
