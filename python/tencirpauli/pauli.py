@@ -6,6 +6,7 @@ import math
 import warnings
 from dataclasses import dataclass, field
 from enum import IntEnum
+from itertools import chain
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -1203,13 +1204,7 @@ def _normalize_code_arrays(
     # NumPy promotes mixed booleans and integers to integers, including
     # when a whole boolean row is stacked with an integer row.
     if not isinstance(structures, np.ndarray):
-        for row in structures:
-            if isinstance(row, np.ndarray):
-                has_bool = row.dtype.kind == "b"
-            else:
-                has_bool = any(isinstance(code, (bool, np.bool_)) for code in row)
-            if has_bool:
-                raise TypeError("Pauli code must be an integer, bool is not accepted")
+        _reject_boolean_codes(structures)
     if code_array.size and (np.any(code_array < 0) or np.any(code_array > 3)):
         raise ValueError("Pauli codes must be in the half-open range 0..4")
     try:
@@ -1226,6 +1221,36 @@ def _normalize_code_arrays(
         np.ascontiguousarray(code_array, dtype=np.uint8),
         np.ascontiguousarray(coefficient_array, dtype=np.complex128),
     )
+
+
+def _reject_boolean_codes(
+    structures: Sequence[Union[Sequence[int], np.ndarray[Any, Any]]],
+) -> None:
+    row_types = set(map(type, structures))
+    sequence_rows: Sequence[Sequence[object]]
+    if row_types.issubset((tuple, list)):
+        sequence_rows = cast(Sequence[Sequence[object]], structures)
+    else:
+        sequence_rows_list: list[Sequence[object]] = []
+        for row in structures:
+            if isinstance(row, np.ndarray):
+                if row.dtype.kind == "b":
+                    raise TypeError(
+                        "Pauli code must be an integer, bool is not accepted"
+                    )
+            else:
+                sequence_rows_list.append(row)
+        if not sequence_rows_list:
+            return
+        sequence_rows = sequence_rows_list
+    code_types = set(map(type, chain.from_iterable(sequence_rows)))
+    if bool in code_types or np.bool_ in code_types:
+        raise TypeError("Pauli code must be an integer, bool is not accepted")
+    if any(issubclass(code_type, np.ndarray) for code_type in code_types) and any(
+        isinstance(code, np.ndarray) and code.dtype.kind == "b"
+        for code in chain.from_iterable(sequence_rows)
+    ):
+        raise TypeError("Pauli code must be an integer, bool is not accepted")
 
 
 def _coerce_structure(nqubits: int, value: PauliInput) -> Tuple[int, ...]:

@@ -60,6 +60,8 @@ def test_empty_pauli_row_obeys_declared_width(row: object) -> None:
         [(1, np.bool_(False))],
         [[1, 2], [False, True]],
         [np.array([True, False]), np.array([2, 3], dtype=np.int16)],
+        [np.array([1, 2], dtype=np.int16), [True, 3]],
+        [[np.array(True), 2]],
     ],
 )
 def test_mixed_boolean_pauli_codes_are_rejected(rows: list) -> None:
