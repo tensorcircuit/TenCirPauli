@@ -53,6 +53,38 @@ fn benchmark_sampling(criterion: &mut Criterion) {
     group.finish();
 }
 
+fn benchmark_local_expectation(criterion: &mut Criterion) {
+    let mut group = criterion.benchmark_group("shadows/local_expectation");
+    for (n, terms, repeats) in [(4, 1, 1), (32, 32, 1), (32, 32, 32)] {
+        let snapshots = Snapshots::from_pauli_measurements(
+            32,
+            n,
+            repeats,
+            &vec![3; 32 * n],
+            &vec![0; 32 * n * repeats],
+            u128::MAX,
+        )
+        .unwrap();
+        let rows = (0..terms)
+            .map(|q| {
+                let mut codes = vec![0; n];
+                codes[q] = 3;
+                codes
+            })
+            .collect::<Vec<_>>();
+        let observable =
+            PauliOperator::from_terms(n, &rows, &vec![Complex64::new(1.0, 0.0); terms]).unwrap();
+        group.bench_function(format!("local_pauli_{terms}_terms_{repeats}_shots"), |b| {
+            b.iter(|| {
+                snapshots
+                    .expectation(black_box(&observable), 1, false)
+                    .unwrap()
+            })
+        });
+    }
+    group.finish();
+}
+
 fn benchmark_stabilizer_and_estimators(criterion: &mut Criterion) {
     let mut group = criterion.benchmark_group("shadows/stabilizer_estimators");
     for nqubits in [8usize, 32, 64] {
@@ -118,6 +150,7 @@ fn benchmark_dense_target_fidelity(criterion: &mut Criterion) {
 criterion_group!(
     benches,
     benchmark_sampling,
+    benchmark_local_expectation,
     benchmark_stabilizer_and_estimators,
     benchmark_dense_target_fidelity
 );

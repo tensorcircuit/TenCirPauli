@@ -21,6 +21,7 @@ const PAULI_OUTCOME_DOMAIN: u64 = 0x7061_756c_695f_6f75;
 const CLIFFORD_FRAME_DOMAIN: u64 = 0x636c_6966_666f_726d;
 const CLIFFORD_SIGN_DOMAIN: u64 = 0x636c_6966_665f_7367;
 const CLIFFORD_OUTCOME_DOMAIN: u64 = 0x636c_6966_665f_6f75;
+const MIN_PAULI_EXPECTATION_PARALLEL_WORK: usize = 2_048;
 const MIN_CLIFFORD_STATEVECTOR_PARALLEL_WORK: usize = 32_768;
 const MIN_CLIFFORD_STABILIZER_PARALLEL_WORK: usize = 2_048;
 const MIN_DENSE_FIDELITY_PARALLEL_WORK: usize = 8_192;
@@ -1236,10 +1237,21 @@ impl Snapshots {
                         }
                     }
                 };
-                values
-                    .par_chunks_mut(operator_count)
-                    .enumerate()
-                    .for_each(evaluate);
+                // Avoid scheduling tiny setting batches on the Rayon pool.
+                let work = nsettings
+                    .saturating_mul(*repeats)
+                    .saturating_mul(terms.iter().map(Vec::len).sum());
+                if *nsettings == 1 || work < MIN_PAULI_EXPECTATION_PARALLEL_WORK {
+                    values
+                        .chunks_mut(operator_count)
+                        .enumerate()
+                        .for_each(evaluate);
+                } else {
+                    values
+                        .par_chunks_mut(operator_count)
+                        .enumerate()
+                        .for_each(evaluate);
+                }
                 Ok(values)
             }
             SnapshotData::Clifford {
