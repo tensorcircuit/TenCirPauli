@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 
 import numpy as np
@@ -273,4 +274,14 @@ def test_dense_target_fidelity(benchmark: BenchmarkFixture, nqubits: int) -> Non
             "target_bytes": target.nbytes,
             "thread_count": int(os.environ.get("RAYON_NUM_THREADS", "1")),
         }
+    )
+
+
+def test_shadow_bound_code_matrix(benchmark: BenchmarkFixture) -> None:
+    rows = np.zeros((1024, 65), dtype=np.int64)
+    rows[:, ::9] = 3
+    expected_blocks = math.ceil(2 * math.log(2 * len(rows) / 0.01))
+    assert benchmark(tcp.shadow_bound, rows, 0.5) == (
+        expected_blocks * 136 * 3**8,
+        expected_blocks,
     )
