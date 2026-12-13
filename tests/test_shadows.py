@@ -203,6 +203,22 @@ def test_pauli_variance_ignores_constant_before_squaring() -> None:
         assert shots.energy_variance(shifted) == variance
 
 
+def test_energy_variance_preserves_cross_setting_product_across_scales() -> None:
+    n = 36
+    bases = np.array([[3] * n, [1] * n], dtype=np.uint8)
+    outcomes = np.zeros((2, 1, n), dtype=np.uint8)
+    hamiltonian = tcp.PauliOperator.from_terms(
+        n, [("Z" + "I" * (n - 1), 1.0), ("X" * n, 1.0)]
+    )
+    # The anticommuting terms square to 2I and produce setting estimates 3 and 3^36.
+    expected = 2.0 - 3.0**37
+    for order in ([0, 1], [1, 0]):
+        shots = tcp.Snapshots.from_pauli_measurements(bases[order], outcomes)
+        assert shots.energy_variance(hamiltonian) == pytest.approx(
+            expected, rel=1e-14, abs=0
+        )
+
+
 def test_blocks_and_shadow_bound_contracts() -> None:
     bases = np.full((4, 1), 3, dtype=np.uint8)
     outcomes = np.zeros((4, 1, 1), dtype=np.uint8)

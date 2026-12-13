@@ -1737,12 +1737,15 @@ impl Snapshots {
         for (block, second_value) in second_blocks.iter().copied().enumerate() {
             let size = balanced_block_size(self.nsettings(), blocks, block);
             let end = start + size;
-            let sum = first[start..end].iter().sum::<f64>();
-            let squares = first[start..end]
-                .iter()
-                .map(|value| value * value)
-                .sum::<f64>();
-            let cross_square = (sum * sum - squares) / (size as f64 * (size as f64 - 1.0));
+            // Accumulate distinct pairs directly to avoid cancellation in (sum^2 - sum_sq).
+            let mut prefix_sum = 0.0;
+            let mut cross_sum = 0.0;
+            for &value in &first[start..end] {
+                cross_sum += value * prefix_sum;
+                prefix_sum += value;
+            }
+            let pairs = size as f64 * (size as f64 - 1.0) * 0.5;
+            let cross_square = cross_sum / pairs;
             values.push(second_value - cross_square);
             start = end;
         }
@@ -3285,5 +3288,36 @@ mod tests {
             .install(|| snapshots.fidelity_statevector(&target, 4, true))
             .expect("parallel fidelity");
         assert_eq!(serial, parallel);
+    }
+
+    #[test]
+    fn energy_variance_preserves_cross_setting_product_across_scales() {
+        let n = 36usize;
+        let mut z_row = vec![0u8; n];
+        z_row[0] = 3;
+        let x_row = vec![1u8; n];
+        let hamiltonian = PauliOperator::from_terms(
+            n,
+            &[z_row, x_row],
+            &[Complex64::new(1.0, 0.0), Complex64::new(1.0, 0.0)],
+        )
+        .expect("two-term anticommuting Hamiltonian");
+        let outcomes = vec![0u8; 2 * n];
+        let expected = -3.0f64.powi(37);
+        for bases in [
+            [vec![3u8; n], vec![1u8; n]].concat(),
+            [vec![1u8; n], vec![3u8; n]].concat(),
+        ] {
+            let shots = Snapshots::from_pauli_measurements(2, n, 1, &bases, &outcomes, u128::MAX)
+                .expect("two-setting Pauli snapshots");
+            let variance = shots
+                .energy_variance(&hamiltonian, 1, u128::MAX)
+                .expect("energy variance");
+            let rel_err = (variance - expected).abs() / expected.abs();
+            assert!(
+                rel_err < 1e-14,
+                "expected ~{expected:e}, got {variance:e} (rel_err={rel_err:e})"
+            );
+        }
     }
 }
