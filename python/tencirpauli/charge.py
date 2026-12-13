@@ -133,14 +133,17 @@ def _qubit_levels(
     return tuple(result)
 
 
-def _qudit_spectrum(dimension: int) -> Tuple[int, ...]:
-    """Return the exact integer-normalized local spin-z spectrum."""
+def _qudit_spin_max(dimension: int) -> int:
     if dimension < 3:
         raise ValueError("qudit dimension must be at least 3")
-    if dimension % 2:
-        half = (dimension - 1) // 2
-        return tuple(half - level for level in range(dimension))
-    return tuple(dimension - 1 - 2 * level for level in range(dimension))
+    return (dimension - 1) // 2 if dimension % 2 else dimension - 1
+
+
+def _qudit_spectrum(dimension: int) -> Tuple[int, ...]:
+    """Return the exact integer-normalized local spin-z spectrum."""
+    maximum = _qudit_spin_max(dimension)
+    step = 1 if dimension % 2 else 2
+    return tuple(maximum - step * level for level in range(dimension))
 
 
 def _qudit_vector(
@@ -557,34 +560,35 @@ def _resolve_boson_cutoffs(
             if mode >= boson_count:
                 raise ValueError("boson cutoff index is outside the operator space")
             result[mode] = _exact_nonnegative(value, "boson cutoff")
-    for mode in range(boson_count):
-        if mode in result:
+    if len(result) == boson_count:
+        return result
+    inferred: Dict[int, int] = {}
+    for charge, value in constraints:
+        # A signed boson row cannot bound each mode independently. Other
+        # constraints may still supply a finite upper bound.
+        if any(weight < 0 for weight in charge.boson_weights):
             continue
-        inferred: List[int] = []
-        for charge, value in constraints:
-            residual = value - charge.offset
-            if residual < 0:
-                inferred = []
-                break
-            if any(weight < 0 for weight in charge.fermion_weights):
-                inferred = []
-                break
-            if any(weight < 0 for weight in charge.boson_weights):
-                inferred = []
-                break
-            if any(level < 0 for levels in charge.qubit_levels for level in levels):
-                inferred = []
-                break
-            weight = charge.boson_weights[mode]
-            if weight > 0:
-                inferred.append(residual // weight)
-        if inferred:
-            result[mode] = min(inferred)
-        else:
-            raise ValueError(
-                "boson sector finiteness cannot be proved; provide an inclusive "
-                "cutoff for every unresolved boson mode"
+        minimum = sum(min(0, weight) for weight in charge.fermion_weights)
+        minimum += sum(min(levels) for levels in charge.qubit_levels)
+        minimum -= sum(
+            abs(weight) * _qudit_spin_max(dimension)
+            for weight, dimension in zip(
+                charge.qudit_weights, charge.space.qudits, strict=True
             )
+        )
+        # Below the finite minimum the sector is empty. A zero cutoff lets
+        # the rank plan represent that empty sector without a negative bound.
+        residual = max(0, value - charge.offset - minimum)
+        for mode, weight in enumerate(charge.boson_weights):
+            if weight > 0 and mode not in result:
+                upper = residual // weight
+                inferred[mode] = min(inferred.get(mode, upper), upper)
+    result.update(inferred)
+    if len(result) != boson_count:
+        raise ValueError(
+            "boson sector finiteness cannot be proved; provide an inclusive "
+            "cutoff for every unresolved boson mode"
+        )
     return result
 
 

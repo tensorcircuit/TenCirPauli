@@ -171,6 +171,56 @@ def test_native_charge_plan_matches_independent_mixed_basis_reference() -> None:
         assert sector.unrank(index) == occupations
 
 
+@pytest.mark.parametrize(
+    ("dimension", "weight", "target", "basis"),
+    [
+        (3, 1, 1, [(0, 0), (1, 1), (2, 2)]),
+        (4, 1, 0, [(1, 2), (3, 3)]),
+        (3, -2, 0, [(0, 1), (2, 0)]),
+    ],
+)
+def test_inferred_cutoff_accounts_for_spin_extrema(
+    dimension: int, weight: int, target: int, basis: list[tuple[int, int]]
+) -> None:
+    space = tcp.OperatorSpace(bosons=1, qudits=(dimension,))
+    charge = tcp.AdditiveCharge(space, bosons={0: 1}, qudits={0: weight})
+    sector = charge.sector(target)
+    assert _selected_basis(sector) == basis
+    assert sector.boson_cutoffs == ((0, basis[-1][0]),)
+    assert _selected_basis(charge.sector(target, boson_cutoffs={0: 1})) == [
+        row for row in basis if row[0] <= 1
+    ]
+
+
+def test_inferred_cutoff_includes_finite_negative_levels_and_offset() -> None:
+    space = tcp.OperatorSpace(fermions=1, bosons=1, qubits=1)
+    charge = tcp.AdditiveCharge(
+        space, fermions={0: -2}, bosons={0: 1}, qubits={0: (-1, 1)}, offset=2
+    )
+    sector = charge.sector(1)
+    assert sector.boson_cutoffs == ((0, 2),)
+    assert _selected_basis(sector) == [(0, 0, 0), (1, 0, 1), (1, 2, 0)]
+
+
+def test_inferred_cutoff_allows_empty_sector_below_finite_minimum() -> None:
+    space = tcp.OperatorSpace(bosons=1, qubits=1)
+    charge = tcp.AdditiveCharge(space, bosons={0: 1}, qubits={0: (1, 2)})
+    assert charge.sector(0).dimension == 0
+
+
+def test_inferred_cutoff_keeps_independent_bounds_in_either_order() -> None:
+    space = tcp.OperatorSpace(bosons=2)
+    total = tcp.AdditiveCharge(space, bosons={0: 1, 1: 1})
+    difference = tcp.AdditiveCharge(space, bosons={0: 1, 1: -1})
+    with pytest.raises(ValueError, match="finiteness"):
+        difference.sector(0)
+    constraints = ((total, 2), (difference, 0))
+    for rows in (constraints, constraints[::-1]):
+        sector = tcp.ChargeSector(rows)
+        assert sector.boson_cutoffs == ((0, 2), (1, 2))
+        assert _selected_basis(sector) == [(1, 1)]
+
+
 def test_inferred_boson_sector_and_zero_charge_qudit_spectator() -> None:
     boson_space = tcp.OperatorSpace(bosons=2)
     total_boson = tcp.AdditiveCharge(boson_space, bosons={0: 1, 1: 1})
@@ -592,6 +642,60 @@ def test_interleaved_spinful_factorized_components_match_dense() -> None:
     assert plan.execution_family == "factorized"
     state = np.arange(sector.dimension, dtype=np.complex128) + 0.2j
     np.testing.assert_allclose(plan.apply(state), restricted.dense() @ state)
+
+
+def test_population_mask_leaves_boson_number_untouched() -> None:
+    space = tcp.OperatorSpace(fermions=1, bosons=1)
+    total = tcp.AdditiveCharge(space, fermions={0: 1}, bosons={0: 1})
+    sector = total.sector(1, boson_cutoffs={0: 1})
+    assert _selected_basis(sector) == [(0, 1), (1, 0)]
+    number = space.fermion.create(0) * space.fermion.annihilate(0)
+    state = np.array([1 + 2j, 3 - 4j])
+    plan = number.restrict_charge(sector, storage="lazy").mvp_plan()
+    np.testing.assert_array_equal(plan.apply(state), [0, state[1]])
+
+
+def test_population_mask_hops_only_between_fermions() -> None:
+    space = tcp.OperatorSpace(fermions=2, bosons=2)
+    nf = tcp.AdditiveCharge(space, fermions={0: 1, 1: 1})
+    nb = tcp.AdditiveCharge(space, bosons={0: 1, 1: 1})
+    sector = tcp.ChargeSector(((nf, 1), (nb, 1)), boson_cutoffs={0: 1, 1: 1})
+    assert _selected_basis(sector) == [
+        (0, 1, 0, 1),
+        (0, 1, 1, 0),
+        (1, 0, 0, 1),
+        (1, 0, 1, 0),
+    ]
+    hop = space.fermion.create(0) * space.fermion.annihilate(1)
+    state = np.array([1 + 2j, 3 - 4j, 5j, -6])
+    plan = hop.restrict_charge(sector, storage="lazy").mvp_plan()
+    np.testing.assert_array_equal(plan.apply(state), [0, 0, state[0], state[1]])
+
+
+@pytest.mark.parametrize("separate_populations", [False, True])
+def test_population_hop_uses_fermion_parity_with_trailing_bosons(
+    separate_populations: bool,
+) -> None:
+    space = tcp.OperatorSpace(fermions=4, bosons=2)
+    fermions = dict.fromkeys(range(4), 1)
+    bosons = {0: 1, 1: 1}
+    if separate_populations:
+        nf = tcp.AdditiveCharge(space, fermions=fermions)
+        nb = tcp.AdditiveCharge(space, bosons=bosons)
+        sector = tcp.ChargeSector(((nf, 2), (nb, 1)), boson_cutoffs=bosons)
+    else:
+        total = tcp.AdditiveCharge(space, fermions=fermions, bosons=bosons)
+        sector = total.sector(3, boson_cutoffs=bosons)
+
+    hop = space.fermion.create(0) * space.fermion.annihilate(2)
+    plan = hop.restrict_charge(sector, storage="lazy").mvp_plan()
+    state = np.arange(1, plan.dimension + 1) * (1 - 0.5j)
+    expected = np.zeros_like(state)
+    for source, (f0, f1, f2, f3, b0, b1) in enumerate(_selected_basis(sector)):
+        if f2 and not f0:
+            destination = sector.rank((1, f1, 0, f3, b0, b1))
+            expected[destination] = -state[source] if f1 else state[source]
+    np.testing.assert_array_equal(plan.apply(state), expected)
 
 
 def test_restricted_fermion_and_boson_transitions_are_exact() -> None:

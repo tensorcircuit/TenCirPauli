@@ -109,6 +109,31 @@ impl PauliWord {
         Self::from_words(nqubits, x_words, z_words)
     }
 
+    pub(crate) fn concatenate(&self, other: &Self, nqubits: usize) -> Self {
+        let append = |left: &[u64], right: &[u64]| {
+            let mut words = vec![0; packed_word_count(nqubits)];
+            words[..left.len()].copy_from_slice(left);
+            let offset = self.nqubits / 64;
+            let shift = self.nqubits % 64;
+            if shift == 0 {
+                words[offset..].copy_from_slice(right);
+            } else {
+                for (index, &word) in right.iter().enumerate() {
+                    words[offset + index] |= word << shift;
+                    if let Some(next) = words.get_mut(offset + index + 1) {
+                        *next = word >> (64 - shift);
+                    }
+                }
+            }
+            words
+        };
+        Self {
+            nqubits,
+            x_words: append(&self.x_words, &other.x_words),
+            z_words: append(&self.z_words, &other.z_words),
+        }
+    }
+
     /// Return the number of qubits represented by the word.
     pub fn nqubits(&self) -> usize {
         self.nqubits
@@ -202,11 +227,13 @@ impl PauliWord {
                 .map(|(left, right)| left ^ right)
                 .collect(),
         )?;
-        let mut phase = PauliPhase::PlusOne;
-        for qubit in 0..self.nqubits {
-            phase = phase.multiply(local_product(self.code_at(qubit), other.code_at(qubit)).1);
-        }
-        Ok((result, phase))
+        let exponent = packed_product_phase_exponent(
+            &self.x_words,
+            &self.z_words,
+            &other.x_words,
+            &other.z_words,
+        );
+        Ok((result, PauliPhase::from_exponent(exponent)))
     }
 
     /// Return the adjoint word. Phase-free Pauli basis words are Hermitian.
@@ -304,19 +331,5 @@ fn code_bits(code: u8, index: usize) -> Result<(u64, u64), PauliError> {
         2 => Ok((1, 1)),
         3 => Ok((0, 1)),
         _ => Err(PauliError::InvalidCode { code, index }),
-    }
-}
-
-fn local_product(left: u8, right: u8) -> (u8, PauliPhase) {
-    match (left, right) {
-        (0, code) | (code, 0) => (code, PauliPhase::PlusOne),
-        (1, 1) | (2, 2) | (3, 3) => (0, PauliPhase::PlusOne),
-        (1, 2) => (3, PauliPhase::PlusI),
-        (2, 1) => (3, PauliPhase::MinusI),
-        (1, 3) => (2, PauliPhase::MinusI),
-        (3, 1) => (2, PauliPhase::PlusI),
-        (2, 3) => (1, PauliPhase::PlusI),
-        (3, 2) => (1, PauliPhase::MinusI),
-        _ => unreachable!("PauliWord validates local codes before multiplication"),
     }
 }

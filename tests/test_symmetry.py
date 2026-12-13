@@ -206,6 +206,26 @@ def test_u1_restricted_operator_matches_full_projection_and_aggregates_hopping()
     np.testing.assert_allclose(restricted.mvp_plan().apply(state), expected @ state)
 
 
+@pytest.mark.parametrize("storage", ["lazy", "eager"])
+def test_u1_restriction_validates_width_before_dispatch(storage: str) -> None:
+    operator = tcp.PauliOperator.from_terms(2, [("ZI", 1.0)])
+    wider = tcp.OperatorSpace(qubits=4)
+    number = tcp.AdditiveCharge(wider, qubits={i: (0, 1) for i in range(4)})
+    for sector in (tcp.U1Sector(4, 1), number.sector(1)):
+        with pytest.raises(ValueError, match="expected sector for 2 qubits, got 4"):
+            operator.restrict_charge(sector, storage=storage)
+    with pytest.raises(ValueError, match="layouts are incompatible"):
+        tcp.OperatorSpace(qubits=2).qubit.z(0).restrict_charge(
+            number.sector(1), storage=storage
+        )
+    space = tcp.OperatorSpace(qubits=2)
+    valid = tcp.AdditiveCharge(space, qubits={0: (0, 1), 1: (0, 1)}).sector(1)
+    for source in (operator, space.qubit.z(0)):
+        restricted = source.restrict_charge(valid, storage=storage)
+        assert restricted.dimension == restricted.sector.dimension == 2
+        np.testing.assert_array_equal(restricted.dense(), np.diag([1.0, -1.0]))
+
+
 def test_u1_restricted_compile_dispatch_matches_direct_targets() -> None:
     operator = tcp.PauliOperator.from_terms(2, [("ZI", 1.0), ("IZ", -0.25)])
     restricted = operator.restrict_charge(tcp.U1Sector(2, 1))

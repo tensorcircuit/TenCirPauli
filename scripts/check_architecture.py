@@ -46,13 +46,6 @@ class Violation:
 _DYNAMIC_NATIVE_INPUTS = (
     ("u1_circuit_plan", "parameter:angles"),
     ("u1_circuit_plan", "parameter:gates"),
-    ("NativeU1CircuitPlan::run", "parameter:parameters"),
-    ("NativeU1CircuitPlan::run_cached", "parameter:parameters"),
-    ("NativeU1CircuitPlan::probability", "parameter:parameters"),
-    ("NativeU1CircuitPlan::to_dense", "parameter:parameters"),
-    ("NativeU1CircuitPlan::probability_full", "parameter:parameters"),
-    ("NativeU1CircuitPlan::expectation_handle", "parameter:parameters"),
-    ("NativeU1CircuitPlan::value_and_grad_handle", "parameter:parameters"),
     ("NativePropagationEngine::expectation", "parameter:parameters"),
     ("NativePropagationEngine::value_and_grad", "parameter:parameters"),
     ("NativePropagationEngine::propagate_operator", "parameter:parameters"),

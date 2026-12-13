@@ -2,6 +2,14 @@ use std::hash::{Hash, Hasher};
 
 pub use num_complex::Complex64;
 
+/// Sum a multiset of coefficients in a reproducible order.
+pub(crate) fn deterministic_sum(mut values: Vec<Complex64>) -> Complex64 {
+    values.sort_by_key(|value| (value.re.to_bits(), value.im.to_bits()));
+    values
+        .into_iter()
+        .fold(Complex64::default(), |sum, value| sum + value)
+}
+
 pub(crate) fn is_exact_zero(value: Complex64) -> bool {
     value.re == 0.0 && value.im == 0.0
 }

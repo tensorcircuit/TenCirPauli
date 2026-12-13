@@ -11,6 +11,7 @@ use crate::csr::{CsrApplyPolicy, CsrGraph, CsrSink, CSR_CHUNK_CAPACITY};
 use crate::fermion_mask::FermionMaskDescriptor;
 use crate::hamiltonian::MvpPlan;
 use crate::operator::PauliOperator;
+use crate::scalar::deterministic_sum;
 use crate::{Complex64, PauliError};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;

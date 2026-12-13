@@ -112,6 +112,31 @@ def test_jitted_persistent_circuit_keeps_an_immutable_objective_snapshot() -> No
     assert replayed == pytest.approx(float(snapshot))
 
 
+@pytest.mark.parametrize("enable_x64", [False, True])
+def test_u1_jax_callback_precision(enable_x64: bool) -> None:
+    jax = pytest.importorskip("jax")
+    observable = tcp.PauliOperator.from_terms(2, [("ZI", 1.0)])
+
+    def objective(theta: object) -> object:
+        circuit = tcp.U1Circuit(2, particle_number=1, occupied=[0])
+        circuit.iswap(0, 1, theta=theta)
+        return circuit.expectation_jax(observable)
+
+    with jax.enable_x64(enable_x64):
+        dtype = np.float64 if enable_x64 else np.float32
+        angle = jax.numpy.asarray(0.25, dtype=dtype)
+        forward = jax.jit(objective)(angle)
+        value, gradient = jax.jit(jax.value_and_grad(objective))(angle)
+        assert forward.dtype == value.dtype == gradient.dtype == dtype
+        # iSWAP(theta) rotates the one-particle subspace by pi * theta / 2.
+        expected = -np.cos(np.pi * 0.25)
+        tolerance = 1e-12 if enable_x64 else 1e-6
+        np.testing.assert_allclose([forward, value], expected, rtol=tolerance)
+        np.testing.assert_allclose(
+            gradient, np.pi * np.sin(np.pi * 0.25), rtol=tolerance
+        )
+
+
 def test_u1_and_spps_jax_gradients_use_occurrence_space() -> None:
     jax = _jax()
     jnp = jax.numpy

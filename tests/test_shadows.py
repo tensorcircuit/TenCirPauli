@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import tencirpauli as tcp
+from tencirpauli import advanced
 
 
 def test_pauli_import_and_readback_are_numeric_and_immutable() -> None:
@@ -51,6 +52,30 @@ def test_clifford_frame_import_and_numeric_estimators() -> None:
         ),
         [3.0, 0.0],
     )
+
+
+@pytest.mark.parametrize(("dagger", "sign"), [(False, 1), (True, -1)])
+def test_stabilizer_forward_phase_gates(dagger: bool, sign: int) -> None:
+    tape = advanced.GateTape(1)
+    tape.h(0)
+    (tape.sdg if dagger else tape.s)(0)
+    x, z, signs = tcp.StabilizerState.from_clifford_tape(tape).to_tableau()
+    # H followed by S (Sdg) prepares the +1 (-1) eigenstate of Y.
+    np.testing.assert_array_equal(x, [[1]])
+    np.testing.assert_array_equal(z, [[1]])
+    np.testing.assert_array_equal(signs, [sign])
+
+
+def test_stabilizer_forward_phase_through_cnot() -> None:
+    tape = advanced.GateTape(2)
+    tape.h(0)
+    tape.s(0)
+    tape.cnot(0, 1)
+    x, z, signs = tcp.StabilizerState.from_clifford_tape(tape).to_tableau()
+    # (|00> + i|11>) / sqrt(2) is stabilized by +Y0 X1 and +Z0 Z1.
+    np.testing.assert_array_equal(x, [[3], [0]])
+    np.testing.assert_array_equal(z, [[1], [3]])
+    np.testing.assert_array_equal(signs, [1, 1])
 
 
 def test_seeded_sampling_roundtrips_and_stabilizer_fidelity() -> None:
@@ -213,6 +238,18 @@ def test_invalid_shadow_inputs_fail_at_the_boundary() -> None:
             np.zeros((1, 1, 1), dtype=np.uint8),
             nqubits=1,
         )
+
+
+def test_shadow_bound_strided_integer_codes_keep_range_and_width() -> None:
+    rows = np.array([[0, 7, 1, 7], [2, 9, 3, 9]], dtype=np.int64)[:, ::2]
+    words = (tcp.PauliWord.from_string("IX"), tcp.PauliWord.from_string("YZ"))
+    assert tcp.shadow_bound(rows, 0.5) == tcp.shadow_bound(words, 0.5)
+    assert tcp.shadow_bound(np.empty((2, 0), dtype=np.uint8), 0.5) == tcp.shadow_bound(
+        (tcp.PauliWord(0, (), ()),) * 2, 0.5
+    )
+    for invalid in (-1, 256):
+        with pytest.raises(ValueError):
+            tcp.shadow_bound(np.array([[invalid]], dtype=np.int64), 0.5)
 
 
 def test_exported_snapshots_have_independent_readonly_storage() -> None:

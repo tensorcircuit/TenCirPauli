@@ -412,3 +412,9 @@ def test_native_26q_fullspace_mvp_warm(benchmark: BenchmarkFixture) -> None:
         warmup_rounds=1,
     )
     np.testing.assert_allclose(result, expected)
+
+
+def test_public_sector_basis_states(benchmark: BenchmarkFixture) -> None:
+    sector = U1Sector(20, 3)
+    states = benchmark(sector.basis_states)
+    np.testing.assert_array_equal(states[440], sector.unrank(440))

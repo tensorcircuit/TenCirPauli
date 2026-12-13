@@ -222,13 +222,6 @@ pub(super) fn finish_boson_aggregate(
     Ok((blocks, coefficients))
 }
 
-pub(super) fn deterministic_sum(mut values: Vec<Complex64>) -> Complex64 {
-    values.sort_by_key(|value| (value.re.to_bits(), value.im.to_bits()));
-    values
-        .into_iter()
-        .fold(Complex64::default(), |sum, value| sum + value)
-}
-
 pub(super) fn is_exact_zero(value: Complex64) -> bool {
     value.re == 0.0 && value.im == 0.0
 }
