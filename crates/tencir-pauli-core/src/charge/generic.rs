@@ -664,10 +664,10 @@ fn try_apply_contiguous_fixed_population_into(
             || !schedule.mapped_ops.is_empty()
             || !schedule.qudit_ops.is_empty()
             || (!schedule.zero
-                && schedule
-                    .fermion
-                    .as_ref()
-                    .is_some_and(|mask| mask.contiguous_public_action().is_none()))
+                && schedule.fermion.as_ref().is_some_and(|mask| {
+                    mask.mode_axes.len() != index.sites()
+                        || mask.contiguous_public_action().is_none()
+                }))
     }) {
         return Ok(false);
     }
@@ -745,10 +745,9 @@ fn try_apply_contiguous_fixed_population_pair_into(
             || !schedule.mapped_ops.is_empty()
             || !schedule.qudit_ops.is_empty()
             || (!schedule.zero
-                && schedule
-                    .fermion
-                    .as_ref()
-                    .is_some_and(|mask| mask.contiguous_public_action().is_none()))
+                && schedule.fermion.as_ref().is_some_and(|mask| {
+                    mask.mode_axes.len() != total_sites || mask.contiguous_public_action().is_none()
+                }))
     }) {
         return Ok(false);
     }
