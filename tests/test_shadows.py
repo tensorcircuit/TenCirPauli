@@ -250,3 +250,15 @@ def test_shadow_bound_strided_integer_codes_keep_range_and_width() -> None:
     for invalid in (-1, 256):
         with pytest.raises(ValueError):
             tcp.shadow_bound(np.array([[invalid]], dtype=np.int64), 0.5)
+
+
+def test_clifford_repeats_keep_frame_phase_and_outcome_parity() -> None:
+    # XX and ZZ multiply to -YY. The frame uses -XX and +ZZ.
+    x = np.array([[3], [0]], dtype=np.uint64)
+    z = np.array([[0], [3]], dtype=np.uint64)
+    signs = np.array([[-1, 1]], dtype=np.int8)
+    outcomes = np.array([[[0, 0], [0, 1], [1, 1]]], dtype=np.uint8)
+    shots = tcp.Snapshots.from_clifford_measurements(x, z, signs, outcomes, nqubits=2)
+    observable = tcp.PauliOperator.from_terms(2, [("YY", 3), ("II", 2), ("IZ", 7)])
+    # The three YY eigenvalues are +1, -1, +1. IZ is outside this frame.
+    assert shots.expectation(observable) == pytest.approx(7.0)
