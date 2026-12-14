@@ -6,6 +6,7 @@ from typing import Any, Callable, Tuple
 
 import numpy as np
 import pytest
+from jax_sparse_checks import check_jax_sparse
 from pytest_benchmark.fixture import BenchmarkFixture
 
 from tencirpauli import PauliOperator
@@ -130,18 +131,6 @@ def _make_jax_sparse_canonical_synced(structures: Terms, weights: Weights) -> An
     result = raw.sum_duplicates()
     _sync_sparse(result)
     return result
-
-
-def _assert_jax_sparse_shape(
-    value: Any, nqubits: int, count: int, *, canonical: bool
-) -> None:
-    """Validate large BCOO entry count and canonical metadata."""
-    nse = count * (1 << nqubits)
-    assert int(value.nse) == nse
-    assert value.data.shape == (nse,)
-    assert value.indices.shape == (nse, 2)
-    assert bool(value.unique_indices) is canonical
-    assert bool(value.indices_sorted) is canonical
 
 
 @pytest.mark.parametrize("target", ("coo", "csr"))
@@ -319,12 +308,13 @@ def test_tensorcircuit_jax_16q_heisenberg_sparse_warm(
     pytest.importorskip("jax")
     tc.set_backend("jax")
     tc.set_dtype("complex128")
-    _, structures, weights, _ = make_heisenberg_chain(16, next_nearest=next_nearest)
-    expected = _make_jax_sparse(structures, weights)
-    _sync_sparse(expected)
+    operator, structures, weights, state = make_heisenberg_chain(
+        16, next_nearest=next_nearest
+    )
+    _sync_sparse(_make_jax_sparse(structures, weights))
     result = benchmark(_make_jax_sparse_synced, structures, weights)
     _sync_sparse(result)
-    _assert_jax_sparse_shape(result, 16, len(structures), canonical=False)
+    check_jax_sparse(benchmark, result, operator, state, canonical=False)
 
 
 @pytest.mark.parametrize("next_nearest", (False, True))
@@ -336,23 +326,15 @@ def test_tensorcircuit_jax_16q_heisenberg_sparse_sum_duplicates_warm(
     pytest.importorskip("jax")
     tc.set_backend("jax")
     tc.set_dtype("complex128")
-    operator, structures, weights, _ = make_heisenberg_chain(
+    operator, structures, weights, state = make_heisenberg_chain(
         16, next_nearest=next_nearest
     )
     raw = _make_jax_sparse(structures, weights)
     _sync_sparse(raw)
-    expected = raw.sum_duplicates()
-    _sync_sparse(expected)
-    canonical_nnz = int(operator.coo().data.size)
+    _sync_sparse(raw.sum_duplicates())
     result = benchmark(_sum_duplicates_synced, raw)
     _sync_sparse(result)
-    assert int(raw.nse) == len(structures) * (1 << 16)
-    assert int(result.nse) >= canonical_nnz
-    assert bool(result.unique_indices)
-    assert bool(result.indices_sorted)
-    np.testing.assert_allclose(
-        np.asarray(result.data), np.asarray(expected.data), rtol=1e-12, atol=1e-12
-    )
+    check_jax_sparse(benchmark, result, operator, state, canonical=True)
 
 
 @pytest.mark.parametrize("next_nearest", (False, True))
@@ -364,11 +346,10 @@ def test_tensorcircuit_jax_16q_heisenberg_sparse_end_to_end_warm(
     pytest.importorskip("jax")
     tc.set_backend("jax")
     tc.set_dtype("complex128")
-    operator, structures, weights, _ = make_heisenberg_chain(
+    operator, structures, weights, state = make_heisenberg_chain(
         16, next_nearest=next_nearest
     )
-    expected = _make_jax_sparse_canonical_synced(structures, weights)
-    canonical_nnz = int(operator.coo().data.size)
+    _make_jax_sparse_canonical_synced(structures, weights)
     result = benchmark.pedantic(
         _make_jax_sparse_canonical_synced,
         args=(structures, weights),
@@ -377,14 +358,7 @@ def test_tensorcircuit_jax_16q_heisenberg_sparse_end_to_end_warm(
         warmup_rounds=1,
     )
     _sync_sparse(result)
-    assert bool(result.unique_indices)
-    assert bool(result.indices_sorted)
-    assert (
-        int(np.count_nonzero(np.abs(np.asarray(result.data)) > 1e-12)) == canonical_nnz
-    )
-    np.testing.assert_allclose(
-        np.asarray(result.data), np.asarray(expected.data), rtol=1e-12, atol=1e-12
-    )
+    check_jax_sparse(benchmark, result, operator, state, canonical=True)
 
 
 def test_tensorcircuit_jax_20q_heisenberg_sparse_warm(
@@ -395,9 +369,8 @@ def test_tensorcircuit_jax_20q_heisenberg_sparse_warm(
     pytest.importorskip("jax")
     tc.set_backend("jax")
     tc.set_dtype("complex128")
-    _, structures, weights, _ = make_heisenberg_chain(20, next_nearest=False)
-    expected = _make_jax_sparse(structures, weights)
-    _sync_sparse(expected)
+    operator, structures, weights, state = make_heisenberg_chain(20, next_nearest=False)
+    _sync_sparse(_make_jax_sparse(structures, weights))
     result = benchmark.pedantic(
         _make_jax_sparse_synced,
         args=(structures, weights),
@@ -406,7 +379,7 @@ def test_tensorcircuit_jax_20q_heisenberg_sparse_warm(
         warmup_rounds=1,
     )
     _sync_sparse(result)
-    _assert_jax_sparse_shape(result, 20, len(structures), canonical=False)
+    check_jax_sparse(benchmark, result, operator, state, canonical=False)
 
 
 def test_tensorcircuit_jax_20q_heisenberg_sparse_sum_duplicates_warm(
@@ -417,12 +390,10 @@ def test_tensorcircuit_jax_20q_heisenberg_sparse_sum_duplicates_warm(
     pytest.importorskip("jax")
     tc.set_backend("jax")
     tc.set_dtype("complex128")
-    operator, structures, weights, _ = make_heisenberg_chain(20, next_nearest=False)
+    operator, structures, weights, state = make_heisenberg_chain(20, next_nearest=False)
     raw = _make_jax_sparse(structures, weights)
     _sync_sparse(raw)
-    expected = raw.sum_duplicates()
-    _sync_sparse(expected)
-    canonical_nnz = int(operator.coo().data.size)
+    _sync_sparse(raw.sum_duplicates())
     result = benchmark.pedantic(
         _sum_duplicates_synced,
         args=(raw,),
@@ -431,15 +402,7 @@ def test_tensorcircuit_jax_20q_heisenberg_sparse_sum_duplicates_warm(
         warmup_rounds=1,
     )
     _sync_sparse(result)
-    assert bool(result.unique_indices)
-    assert bool(result.indices_sorted)
-    assert int(result.nse) == 20 * (1 << 20)
-    assert (
-        int(np.count_nonzero(np.abs(np.asarray(result.data)) > 1e-12)) == canonical_nnz
-    )
-    np.testing.assert_allclose(
-        np.asarray(result.data), np.asarray(expected.data), rtol=1e-12, atol=1e-12
-    )
+    check_jax_sparse(benchmark, result, operator, state, canonical=True)
 
 
 def test_tensorcircuit_jax_20q_heisenberg_sparse_end_to_end_warm(
@@ -450,9 +413,8 @@ def test_tensorcircuit_jax_20q_heisenberg_sparse_end_to_end_warm(
     pytest.importorskip("jax")
     tc.set_backend("jax")
     tc.set_dtype("complex128")
-    operator, structures, weights, _ = make_heisenberg_chain(20, next_nearest=False)
-    expected = _make_jax_sparse_canonical_synced(structures, weights)
-    canonical_nnz = int(operator.coo().data.size)
+    operator, structures, weights, state = make_heisenberg_chain(20, next_nearest=False)
+    _make_jax_sparse_canonical_synced(structures, weights)
     result = benchmark.pedantic(
         _make_jax_sparse_canonical_synced,
         args=(structures, weights),
@@ -461,14 +423,7 @@ def test_tensorcircuit_jax_20q_heisenberg_sparse_end_to_end_warm(
         warmup_rounds=1,
     )
     _sync_sparse(result)
-    assert bool(result.unique_indices)
-    assert bool(result.indices_sorted)
-    assert (
-        int(np.count_nonzero(np.abs(np.asarray(result.data)) > 1e-12)) == canonical_nnz
-    )
-    np.testing.assert_allclose(
-        np.asarray(result.data), np.asarray(expected.data), rtol=1e-12, atol=1e-12
-    )
+    check_jax_sparse(benchmark, result, operator, state, canonical=True)
 
 
 def test_tensorcircuit_jax_20q_sparse_first(benchmark: BenchmarkFixture) -> None:
@@ -477,7 +432,7 @@ def test_tensorcircuit_jax_20q_sparse_first(benchmark: BenchmarkFixture) -> None
     pytest.importorskip("jax")
     tc.set_backend("jax")
     tc.set_dtype("complex128")
-    _, structures, weights, _ = make_operator(20, 3, 20260821)
+    operator, structures, weights, state = make_operator(20, 3, 20260821)
     result = benchmark.pedantic(
         _make_jax_sparse_synced,
         args=(structures, weights),
@@ -486,7 +441,7 @@ def test_tensorcircuit_jax_20q_sparse_first(benchmark: BenchmarkFixture) -> None
         warmup_rounds=0,
     )
     _sync_sparse(result)
-    _assert_jax_sparse_shape(result, 20, 3, canonical=False)
+    check_jax_sparse(benchmark, result, operator, state, canonical=False)
 
 
 def test_tensorcircuit_jax_20q_sparse_sum_duplicates_first(
@@ -497,7 +452,7 @@ def test_tensorcircuit_jax_20q_sparse_sum_duplicates_first(
     pytest.importorskip("jax")
     tc.set_backend("jax")
     tc.set_dtype("complex128")
-    _, structures, weights, _ = make_operator(20, 3, 20260821)
+    operator, structures, weights, state = make_operator(20, 3, 20260821)
     raw = _make_jax_sparse(structures, weights)
     _sync_sparse(raw)
     result = benchmark.pedantic(
@@ -508,7 +463,7 @@ def test_tensorcircuit_jax_20q_sparse_sum_duplicates_first(
         warmup_rounds=0,
     )
     _sync_sparse(result)
-    _assert_jax_sparse_shape(result, 20, 3, canonical=True)
+    check_jax_sparse(benchmark, result, operator, state, canonical=True)
 
 
 def test_tensorcircuit_jax_20q_sparse_warm(benchmark: BenchmarkFixture) -> None:
@@ -517,9 +472,8 @@ def test_tensorcircuit_jax_20q_sparse_warm(benchmark: BenchmarkFixture) -> None:
     pytest.importorskip("jax")
     tc.set_backend("jax")
     tc.set_dtype("complex128")
-    _, structures, weights, _ = make_operator(20, 3, 20260821)
-    expected = _make_jax_sparse(structures, weights)
-    _sync_sparse(expected)
+    operator, structures, weights, state = make_operator(20, 3, 20260821)
+    _sync_sparse(_make_jax_sparse(structures, weights))
     result = benchmark.pedantic(
         _make_jax_sparse_synced,
         args=(structures, weights),
@@ -527,10 +481,7 @@ def test_tensorcircuit_jax_20q_sparse_warm(benchmark: BenchmarkFixture) -> None:
         iterations=1,
     )
     _sync_sparse(result)
-    _assert_jax_sparse_shape(result, 20, 3, canonical=False)
-    np.testing.assert_allclose(
-        np.asarray(result.data), np.asarray(expected.data), rtol=1e-12, atol=1e-12
-    )
+    check_jax_sparse(benchmark, result, operator, state, canonical=False)
 
 
 def test_tensorcircuit_jax_20q_sparse_sum_duplicates_warm(
@@ -541,16 +492,12 @@ def test_tensorcircuit_jax_20q_sparse_sum_duplicates_warm(
     pytest.importorskip("jax")
     tc.set_backend("jax")
     tc.set_dtype("complex128")
-    _, structures, weights, _ = make_operator(20, 3, 20260821)
+    operator, structures, weights, state = make_operator(20, 3, 20260821)
     raw = _make_jax_sparse(structures, weights)
     _sync_sparse(raw)
-    expected = raw.sum_duplicates()
-    _sync_sparse(expected)
+    _sync_sparse(raw.sum_duplicates())
     result = benchmark.pedantic(
         _sum_duplicates_synced, args=(raw,), rounds=5, iterations=1
     )
     _sync_sparse(result)
-    _assert_jax_sparse_shape(result, 20, 3, canonical=True)
-    np.testing.assert_allclose(
-        np.asarray(result.data), np.asarray(expected.data), rtol=1e-12, atol=1e-12
-    )
+    check_jax_sparse(benchmark, result, operator, state, canonical=True)
