@@ -270,10 +270,14 @@ impl Ord for PauliWord {
         if qubit_order != Ordering::Equal {
             return qubit_order;
         }
-        for qubit in 0..self.nqubits {
-            let order = self.code_at(qubit).cmp(&other.code_at(qubit));
-            if order != Ordering::Equal {
-                return order;
+        // Axis zero is the least significant bit. Only the first differing
+        // site contributes to lexicographic I/X/Y/Z order.
+        for limb in 0..self.x_words.len() {
+            let changed = (self.x_words[limb] ^ other.x_words[limb])
+                | (self.z_words[limb] ^ other.z_words[limb]);
+            if changed != 0 {
+                let qubit = limb * 64 + changed.trailing_zeros() as usize;
+                return self.code_at(qubit).cmp(&other.code_at(qubit));
             }
         }
         Ordering::Equal

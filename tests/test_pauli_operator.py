@@ -20,6 +20,22 @@ def as_dense(operator: PauliOperator) -> np.ndarray:
     )
 
 
+@pytest.mark.parametrize("n", [1, 63, 64, 65, 128, 129, 256])
+def test_local_terms_follow_site_order_across_packed_words(n: int) -> None:
+    # Late differences exercise equal leading limbs. X/Y/Z are not bit-mask order.
+    labels = ["I" * n] + [
+        "I" * q + code + "Z" * (n - q - 1)
+        for q in sorted({0, n - 1, n // 2, max(0, n - 2)})
+        for code in "ZYX"
+    ]
+    terms = [(label, complex(i + 1, -i)) for i, label in enumerate(labels)]
+    left = PauliOperator.from_terms(n, terms[::2])
+    right = PauliOperator.from_terms(n, [*terms[1::2], terms[0]])
+    expected = dict(terms)
+    expected[labels[0]] *= 2
+    assert list((left + right).to_dict().items()) == sorted(expected.items())
+
+
 def test_canonical_order_duplicate_aggregation_and_exact_cancellation() -> None:
     operator = PauliOperator.from_terms(
         2,

@@ -6,7 +6,7 @@
 
 use crate::error::PauliError;
 use crate::gate::{Clifford1, GateKind};
-use crate::operator::PauliOperator;
+use crate::operator::{PauliOperator, PauliTerm};
 use crate::pauli_action::StatevectorPauliAction;
 use crate::propagation::{
     apply_clifford1_in_place, apply_clifford2_in_place, PackedKey, PropagationTape,
@@ -392,36 +392,9 @@ impl StabilizerState {
             });
         }
         let span = StabilizerSpan::new(&self.generators, self.nqubits);
-        self.expectation_word_with_span(word, &span)
-    }
-
-    fn expectation_word_with_span(
-        &self,
-        word: &PauliWord,
-        span: &StabilizerSpan,
-    ) -> Result<f64, PauliError> {
-        if word.x_words().iter().all(|value| *value == 0)
-            && word.z_words().iter().all(|value| *value == 0)
-        {
-            return Ok(1.0);
-        }
-        let coefficients = span.solve(word.x_words(), word.z_words(), self.nqubits);
-        let Some(coefficients) = coefficients else {
-            return Ok(0.0);
-        };
-        let mut product = signed_identity(self.nqubits);
-        for (index, bit) in coefficients.iter().enumerate() {
-            if *bit {
-                product = product.multiply(&self.generators[index], self.nqubits)?;
-            }
-        }
-        let product_word = product.word(self.nqubits)?;
-        if product_word != *word {
-            return Err(PauliError::InvalidClifford {
-                context: "stabilizer span reduction returned an inconsistent Pauli word",
-            });
-        }
-        Ok(f64::from(product.sign))
+        Ok(span
+            .decompose(word, &self.generators)?
+            .map_or(0.0, |(_, sign)| f64::from(sign)))
     }
 }
 
@@ -440,7 +413,7 @@ impl StabilizerSpan {
                 nqubits,
                 generators.len(),
             );
-            row.coefficients[index] = true;
+            row.coefficients.set(index);
             reduce_span_row(&mut row, &basis, nqubits);
             if let Some(pivot) = first_set_bit(&row.x_words, &row.z_words) {
                 let position = basis
@@ -455,13 +428,29 @@ impl StabilizerSpan {
         }
     }
 
-    fn solve(&self, x: &[u64], z: &[u64], nqubits: usize) -> Option<Vec<bool>> {
-        let mut target = SpanRow::new(x.to_vec(), z.to_vec(), nqubits, self.coefficient_count);
-        reduce_span_row(&mut target, &self.basis, nqubits);
+    /// Return the generator subset and the signed product in this frame.
+    fn decompose(
+        &self,
+        word: &PauliWord,
+        generators: &[SignedPauli],
+    ) -> Result<Option<(PackedBits, i8)>, PauliError> {
+        let mut target = SpanRow::new(
+            word.x_words().to_vec(),
+            word.z_words().to_vec(),
+            word.nqubits(),
+            self.coefficient_count,
+        );
+        reduce_span_row(&mut target, &self.basis, word.nqubits());
         if first_set_bit(&target.x_words, &target.z_words).is_some() {
-            return None;
+            return Ok(None);
         }
-        Some(target.coefficients)
+        let mut product = signed_identity(word.nqubits());
+        for (index, generator) in generators.iter().enumerate() {
+            if target.coefficients.get(index) {
+                product.multiply_in_place(generator)?;
+            }
+        }
+        Ok(Some((target.coefficients, product.sign)))
     }
 }
 
@@ -502,7 +491,7 @@ fn validate_generator_set(nqubits: usize, generators: &[SignedPauli]) -> Result<
             nqubits,
             generators.len(),
         );
-        row.coefficients[index] = true;
+        row.coefficients.set(index);
         reduce_span_row(&mut row, &basis, nqubits);
         if let Some(pivot) = first_set_bit(&row.x_words, &row.z_words) {
             let position = basis
@@ -522,7 +511,7 @@ fn validate_generator_set(nqubits: usize, generators: &[SignedPauli]) -> Result<
 struct SpanRow {
     x_words: Vec<u64>,
     z_words: Vec<u64>,
-    coefficients: Vec<bool>,
+    coefficients: PackedBits,
     pivot: usize,
 }
 
@@ -536,7 +525,7 @@ impl SpanRow {
         Self {
             x_words,
             z_words,
-            coefficients: vec![false; coefficient_count],
+            coefficients: PackedBits::zero(coefficient_count),
             pivot: 0,
         }
     }
@@ -564,9 +553,7 @@ fn xor_row(left: &mut SpanRow, right: &SpanRow) {
     for (target, value) in left.z_words.iter_mut().zip(&right.z_words) {
         *target ^= *value;
     }
-    for (target, value) in left.coefficients.iter_mut().zip(&right.coefficients) {
-        *target ^= *value;
-    }
+    left.coefficients.xor_assign(&right.coefficients);
 }
 
 fn reduce_span_row(row: &mut SpanRow, basis: &[SpanRow], _nqubits: usize) {
@@ -1165,6 +1152,15 @@ impl Snapshots {
         }
     }
 
+    // Canonical ordering puts the identity first. Keep its coefficient
+    // separate until the signed contributions have been reduced.
+    fn split_constant(operator: &PauliOperator) -> (f64, &[PauliTerm]) {
+        match operator.terms().split_first() {
+            Some((first, rest)) if first.word.weight() == 0 => (first.coefficient.re, rest),
+            _ => (0.0, operator.terms()),
+        }
+    }
+
     fn setting_values<'a, I>(&self, operators: I) -> Result<Vec<f64>, PauliError>
     where
         I: IntoIterator<Item = &'a PauliOperator> + Clone,
@@ -1203,7 +1199,7 @@ impl Snapshots {
                         let outcome_start = (setting * *repeats + repeat) * *nqubits;
                         for (operator_index, operator) in operators.clone().enumerate() {
                             let mut value = 0.0;
-                            for term in operator.terms() {
+                            for term in Self::split_constant(operator).1 {
                                 let mut matches = true;
                                 let mut parity = 0u32;
                                 for qubit in 0..*nqubits {
@@ -1241,51 +1237,54 @@ impl Snapshots {
             } => {
                 let word_count = packed_word_count(*nqubits);
                 let mut values = vec![0.0; *nsettings * operator_count];
+                let scale = 2.0f64.powi(*nqubits as i32) + 1.0;
+                let mut repeat_values = vec![0.0; *repeats];
                 for setting in 0..*nsettings {
-                    for repeat in 0..*repeats {
-                        let outcome_start = (setting * *repeats + repeat) * *nqubits;
-                        let mut generators = Vec::with_capacity(*nqubits);
-                        for generator in 0..*nqubits {
-                            let row = setting * *nqubits + generator;
-                            let start = row * word_count;
-                            let sign = frame_signs[row]
-                                * if outcomes[outcome_start + generator] == 0 {
-                                    1
-                                } else {
-                                    -1
-                                };
-                            generators.push(SignedPauli::new(
-                                *nqubits,
-                                &frame_x_words[start..start + word_count],
-                                &frame_z_words[start..start + word_count],
-                                sign,
-                            )?);
-                        }
-                        let snapshot = StabilizerState {
-                            nqubits: *nqubits,
-                            generators,
-                        };
-                        let span = StabilizerSpan::new(&snapshot.generators, snapshot.nqubits);
-                        for (operator_index, operator) in operators.clone().enumerate() {
-                            let value = operator
-                                .terms()
-                                .iter()
-                                .map(|term| {
-                                    Ok(term.coefficient.re
-                                        * if term.word.weight() == 0 {
-                                            1.0
+                    let mut generators = Vec::with_capacity(*nqubits);
+                    for generator in 0..*nqubits {
+                        let row = setting * *nqubits + generator;
+                        let start = row * word_count;
+                        generators.push(SignedPauli::new(
+                            *nqubits,
+                            &frame_x_words[start..start + word_count],
+                            &frame_z_words[start..start + word_count],
+                            frame_signs[row],
+                        )?);
+                    }
+                    let span = StabilizerSpan::new(&generators, *nqubits);
+                    let shots = (0..*repeats)
+                        .map(|repeat| {
+                            let start = (setting * *repeats + repeat) * *nqubits;
+                            let mut bits = PackedBits::zero(*nqubits);
+                            for (bit, &outcome) in
+                                outcomes[start..start + *nqubits].iter().enumerate()
+                            {
+                                if outcome != 0 {
+                                    bits.set(bit);
+                                }
+                            }
+                            bits
+                        })
+                        .collect::<Vec<_>>();
+                    for (index, operator) in operators.clone().enumerate() {
+                        repeat_values.fill(0.0);
+                        for term in Self::split_constant(operator).1 {
+                            if let Some((selected, sign)) =
+                                span.decompose(&term.word, &generators)?
+                            {
+                                let amplitude = term.coefficient.re * (scale * f64::from(sign));
+                                for (value, shot) in repeat_values.iter_mut().zip(&shots) {
+                                    *value +=
+                                        if crate::gf2::parity_and(&selected.words, &shot.words) {
+                                            -amplitude
                                         } else {
-                                            (2.0f64.powi(*nqubits as i32) + 1.0)
-                                                * snapshot
-                                                    .expectation_word_with_span(&term.word, &span)?
-                                        })
-                                })
-                                .collect::<Result<Vec<_>, PauliError>>()?
-                                .into_iter()
-                                .sum::<f64>();
-                            values[setting * operator_count + operator_index] +=
-                                value / *repeats as f64;
+                                            amplitude
+                                        };
+                                }
+                            }
                         }
+                        values[setting * operator_count + index] =
+                            repeat_values.iter().map(|v| v / *repeats as f64).sum();
                     }
                 }
                 Ok(values)
@@ -1480,9 +1479,7 @@ impl Snapshots {
         blocks: usize,
         return_blocks: bool,
     ) -> Result<Vec<f64>, PauliError> {
-        validate_linear_blocks(self.nsettings(), blocks)?;
-        let setting_values = self.setting_values(operators.iter())?;
-        self.reduce_estimates(setting_values, operators.len(), blocks, return_blocks)
+        self.reduce_estimates(operators.iter(), blocks, return_blocks)
     }
 
     pub fn estimate_many_refs(
@@ -1491,24 +1488,35 @@ impl Snapshots {
         blocks: usize,
         return_blocks: bool,
     ) -> Result<Vec<f64>, PauliError> {
-        validate_linear_blocks(self.nsettings(), blocks)?;
-        let setting_values = self.setting_values(operators.iter().copied())?;
-        self.reduce_estimates(setting_values, operators.len(), blocks, return_blocks)
+        self.reduce_estimates(operators.iter().copied(), blocks, return_blocks)
     }
 
-    fn reduce_estimates(
+    fn reduce_estimates<'a>(
         &self,
-        setting_values: Vec<f64>,
-        operator_count: usize,
+        operators: impl ExactSizeIterator<Item = &'a PauliOperator> + Clone,
         blocks: usize,
         return_blocks: bool,
     ) -> Result<Vec<f64>, PauliError> {
-        let block_values = block_means(&setting_values, self.nsettings(), operator_count, blocks)?;
-        if return_blocks {
-            Ok(block_values)
+        validate_linear_blocks(self.nsettings(), blocks)?;
+        let count = operators.len();
+        let settings = self.setting_values(operators.clone())?;
+        let means = block_means(&settings, self.nsettings(), count, blocks)?;
+        let mut result = if return_blocks {
+            means
         } else {
-            Ok(median_columns(&block_values, blocks, operator_count))
+            median_columns(&means, blocks, count)
+        };
+        // Both 3^weight and 2^n + 1 can round away a constant before
+        // opposite signs cancel, even in the middle pair of a median.
+        for (column, operator) in operators.enumerate() {
+            let (offset, _) = Self::split_constant(operator);
+            if offset != 0.0 {
+                for value in result[column..].iter_mut().step_by(count) {
+                    *value += offset;
+                }
+            }
         }
+        Ok(result)
     }
 
     pub fn energy(
@@ -1701,6 +1709,19 @@ impl Snapshots {
         if !hamiltonian.is_hermitian(0.0) {
             return Err(PauliError::NonHermitianExpectation);
         }
+        // Variance is invariant under H -> H - cI. Center before squaring
+        // so the cross-setting products never contain the discarded offset.
+        let centered;
+        let (offset, terms) = Self::split_constant(hamiltonian);
+        let hamiltonian = if offset != 0.0 {
+            centered = PauliOperator {
+                nqubits: hamiltonian.nqubits(),
+                terms: terms.to_vec(),
+            };
+            &centered
+        } else {
+            hamiltonian
+        };
         let mut square = hamiltonian.multiply_with_limit(hamiltonian, max_bytes)?;
         // H is exactly Hermitian, so H^2 has real Pauli coefficients. Generic
         // multiplication can leave imaginary roundoff from anticommuting pairs.
@@ -1716,16 +1737,19 @@ impl Snapshots {
         for (block, second_value) in second_blocks.iter().copied().enumerate() {
             let size = balanced_block_size(self.nsettings(), blocks, block);
             let end = start + size;
-            let sum = first[start..end].iter().sum::<f64>();
-            let squares = first[start..end]
-                .iter()
-                .map(|value| value * value)
-                .sum::<f64>();
-            let cross_square = (sum * sum - squares) / (size as f64 * (size as f64 - 1.0));
+            // Accumulate distinct pairs directly to avoid cancellation in (sum^2 - sum_sq).
+            let mut prefix_sum = 0.0;
+            let mut cross_sum = 0.0;
+            for &value in &first[start..end] {
+                cross_sum += value * prefix_sum;
+                prefix_sum += value;
+            }
+            let pairs = size as f64 * (size as f64 - 1.0) * 0.5;
+            let cross_square = cross_sum / pairs;
             values.push(second_value - cross_square);
             start = end;
         }
-        Ok(median_scalar(&values))
+        Ok(median_scalar(&values) + Self::split_constant(&square).0)
     }
 
     pub fn fidelity(
@@ -3264,5 +3288,36 @@ mod tests {
             .install(|| snapshots.fidelity_statevector(&target, 4, true))
             .expect("parallel fidelity");
         assert_eq!(serial, parallel);
+    }
+
+    #[test]
+    fn energy_variance_preserves_cross_setting_product_across_scales() {
+        let n = 36usize;
+        let mut z_row = vec![0u8; n];
+        z_row[0] = 3;
+        let x_row = vec![1u8; n];
+        let hamiltonian = PauliOperator::from_terms(
+            n,
+            &[z_row, x_row],
+            &[Complex64::new(1.0, 0.0), Complex64::new(1.0, 0.0)],
+        )
+        .expect("two-term anticommuting Hamiltonian");
+        let outcomes = vec![0u8; 2 * n];
+        let expected = -3.0f64.powi(37);
+        for bases in [
+            [vec![3u8; n], vec![1u8; n]].concat(),
+            [vec![1u8; n], vec![3u8; n]].concat(),
+        ] {
+            let shots = Snapshots::from_pauli_measurements(2, n, 1, &bases, &outcomes, u128::MAX)
+                .expect("two-setting Pauli snapshots");
+            let variance = shots
+                .energy_variance(&hamiltonian, 1, u128::MAX)
+                .expect("energy variance");
+            let rel_err = (variance - expected).abs() / expected.abs();
+            assert!(
+                rel_err < 1e-14,
+                "expected ~{expected:e}, got {variance:e} (rel_err={rel_err:e})"
+            );
+        }
     }
 }
