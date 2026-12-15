@@ -12,6 +12,21 @@ fn make_word(nqubits: usize, x_pattern: u64, z_pattern: u64) -> PauliWord {
         .expect("benchmark words have valid dimensions")
 }
 
+fn benchmark_order(criterion: &mut Criterion) {
+    let mut group = criterion.benchmark_group("pauli_word/compare_late_difference");
+    for n in [64usize, 128, 256] {
+        let mut codes = vec![0; n];
+        codes[n - 1] = 1;
+        let left = PauliWord::from_codes(n, &codes).unwrap();
+        codes[n - 1] = 2;
+        let right = PauliWord::from_codes(n, &codes).unwrap();
+        group.bench_function(BenchmarkId::from_parameter(n), |b| {
+            b.iter(|| black_box(&left).cmp(black_box(&right)))
+        });
+    }
+    group.finish();
+}
+
 fn benchmark_weight(criterion: &mut Criterion) {
     let mut group = criterion.benchmark_group("pauli_word/weight");
     for nqubits in SIZES {
@@ -282,7 +297,7 @@ criterion_group! {
         .warm_up_time(Duration::from_millis(500))
         .measurement_time(Duration::from_secs(2))
         .sample_size(50);
-    targets = benchmark_weight, benchmark_commutation, benchmark_conversion_and_multiplication,
+    targets = benchmark_order, benchmark_weight, benchmark_commutation, benchmark_conversion_and_multiplication,
         benchmark_canonicalization, benchmark_grouping, benchmark_hamiltonian,
         benchmark_hamiltonian_scaling, benchmark_pauli_brackets
 }
