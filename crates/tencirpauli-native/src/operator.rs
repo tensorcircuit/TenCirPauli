@@ -85,6 +85,16 @@ impl NativePauliOperatorHandle {
         Ok(Self::from_operator(operator))
     }
 
+    fn tensor_product(&self, py: Python<'_>, other: &Self, max_bytes: usize) -> PyResult<Self> {
+        let operator = py
+            .allow_threads(|| {
+                self.operator
+                    .tensor_product(&other.operator, max_bytes as u128)
+            })
+            .map_err(map_error)?;
+        Ok(Self::from_operator(operator))
+    }
+
     fn commutator(&self, py: Python<'_>, other: &Self, max_bytes: usize) -> PyResult<Self> {
         let operator = py
             .allow_threads(|| {

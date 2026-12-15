@@ -1,7 +1,7 @@
 use super::{
     find_z2_symmetries, group_words_bounded, Complex64, GroupingAlgorithm, GroupingMode, MvpPlan,
-    MvpStrategy, PauliError, PauliOperator, PauliPhase, PauliWord, U1RestrictedOperator, U1Sector,
-    Z2TaperingPlan,
+    MvpStrategy, PauliError, PauliOperator, PauliPhase, PauliTerm, PauliWord, U1RestrictedOperator,
+    U1Sector, Z2TaperingPlan,
 };
 
 fn assert_apply_into_overwrites(
@@ -478,5 +478,30 @@ fn u1_apply_into_reports_the_failing_buffer_length() {
             expected: 3,
             actual: 2,
         })
+    );
+}
+
+#[test]
+fn tensor_product_budget_includes_pauli_term_and_packed_masks() {
+    let mut left_a = vec![0_u8; 16];
+    let mut left_b = vec![0_u8; 16];
+    left_a[0] = 1;
+    left_b[0] = 3;
+    let unit = [Complex64::new(1.0, 0.0), Complex64::new(1.0, 0.0)];
+    let left = PauliOperator::from_terms(16, &[left_a, left_b], &unit).unwrap();
+    let right = left.clone();
+    let per_term =
+        std::mem::size_of::<PauliTerm>() as u128 + (2 * std::mem::size_of::<u64>()) as u128;
+    let expected = 4 * per_term;
+    assert_eq!(
+        left.tensor_product(&right, expected - 1),
+        Err(PauliError::MemoryLimit {
+            requested: expected,
+            limit: expected - 1,
+        })
+    );
+    assert_eq!(
+        left.tensor_product(&right, expected).unwrap().terms().len(),
+        4
     );
 }

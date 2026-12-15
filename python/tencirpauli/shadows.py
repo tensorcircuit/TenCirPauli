@@ -816,10 +816,7 @@ def shadow_bound(
     bound is for simultaneous Pauli words and does not accept a
     ``PauliOperator`` Hamiltonian.
     """
-    words: Tuple[PauliWord, ...]
-    if isinstance(observables, PauliWord):
-        words = (observables,)
-    elif isinstance(observables, np.ndarray):
+    if isinstance(observables, np.ndarray):
         if observables.dtype.kind not in "iu" or observables.dtype.kind == "b":
             raise TypeError("shadow_bound code arrays must be integer")
         if observables.ndim == 1:
@@ -830,29 +827,34 @@ def shadow_bound(
             raise ValueError("shadow_bound code arrays must be one- or two-dimensional")
         if arrays.shape[0] == 0:
             raise ValueError("shadow_bound requires a non-empty target collection")
-        words = PauliWord.batch_from_codes(int(arrays.shape[1]), arrays.tolist())
+        if np.any(arrays < 0) or np.any(arrays > 3):
+            raise ValueError("Pauli code must be in the half-open range 0..4")
+        target_count = arrays.shape[0]
+        max_weight = int(np.count_nonzero(arrays, axis=1).max())
     else:
-        try:
-            words = tuple(cast(Iterable[PauliWord], observables))
-        except TypeError as error:
-            raise TypeError(
-                "observables must be PauliWord values or integer code arrays"
-            ) from error
-        if not words or not all(isinstance(word, PauliWord) for word in words):
-            raise ValueError("shadow_bound requires a non-empty PauliWord collection")
+        if isinstance(observables, PauliWord):
+            words: Tuple[PauliWord, ...] = (observables,)
+        else:
+            try:
+                words = tuple(cast(Iterable[PauliWord], observables))
+            except TypeError as error:
+                raise TypeError(
+                    "observables must be PauliWord values or integer code arrays"
+                ) from error
+            if not words or not all(isinstance(word, PauliWord) for word in words):
+                raise ValueError(
+                    "shadow_bound requires a non-empty PauliWord collection"
+                )
+        if any(word.nqubits != words[0].nqubits for word in words):
+            raise ValueError("all shadow_bound observables must have the same width")
+        target_count = len(words)
+        max_weight = max(word.weight for word in words)
     if not math.isfinite(float(epsilon)) or epsilon <= 0.0:
         raise ValueError("epsilon must be finite and strictly positive")
     if not math.isfinite(float(delta)) or not 0.0 < delta < 1.0:
         raise ValueError("delta must be finite with 0 < delta < 1")
-    assert words
-    nqubits = words[0].nqubits
-    if any(word.nqubits != nqubits for word in words):
-        raise ValueError("all shadow_bound observables must have the same width")
-    target_count = len(words)
     blocks = max(1, math.ceil(2.0 * math.log(2.0 * target_count / delta)))
-    settings_per_block = math.ceil(
-        34.0 * (3.0 ** max(word.weight for word in words)) / float(epsilon) ** 2
-    )
+    settings_per_block = math.ceil(34.0 * (3.0**max_weight) / float(epsilon) ** 2)
     return settings_per_block * blocks, blocks
 
 

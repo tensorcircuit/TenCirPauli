@@ -20,6 +20,22 @@ def as_dense(operator: PauliOperator) -> np.ndarray:
     )
 
 
+@pytest.mark.parametrize("n", [1, 63, 64, 65, 128, 129, 256])
+def test_local_terms_follow_site_order_across_packed_words(n: int) -> None:
+    # Late differences exercise equal leading limbs. X/Y/Z are not bit-mask order.
+    labels = ["I" * n] + [
+        "I" * q + code + "Z" * (n - q - 1)
+        for q in sorted({0, n - 1, n // 2, max(0, n - 2)})
+        for code in "ZYX"
+    ]
+    terms = [(label, complex(i + 1, -i)) for i, label in enumerate(labels)]
+    left = PauliOperator.from_terms(n, terms[::2])
+    right = PauliOperator.from_terms(n, [*terms[1::2], terms[0]])
+    expected = dict(terms)
+    expected[labels[0]] *= 2
+    assert list((left + right).to_dict().items()) == sorted(expected.items())
+
+
 def test_canonical_order_duplicate_aggregation_and_exact_cancellation() -> None:
     operator = PauliOperator.from_terms(
         2,
@@ -285,3 +301,52 @@ def test_tensor_product_ignores_advisory_workspace_budget_and_uses_one_batch() -
         ],
     )
     assert actual == expected
+
+
+def test_self_commutator_cancels_opposite_phases_exactly() -> None:
+    operator = PauliOperator.from_terms(
+        2, [("XI", 1), ("YI", 1), ("XZ", 1), ("YZ", 0.4)]
+    )
+    assert operator.commutator(operator).terms == ()
+
+
+def test_commutator_preserves_small_nonzero_terms() -> None:
+    left = PauliOperator.from_terms(1, [("X", 0.5e-16j)])
+    right = PauliOperator.from_terms(1, [("Y", 1)])
+    assert left.commutator(right).to_dict() == {"Z": -1e-16}
+    assert right.commutator(left).to_dict() == {"Z": 1e-16}
+
+
+def test_brackets_cross_limb_boundaries_with_complex_coefficients() -> None:
+    from tencirpauli import PauliOperator
+
+    middle = "I" * 63
+    left = PauliOperator.from_terms(65, [("X" + middle + "Z", 1j)])
+    right = PauliOperator.from_terms(
+        65, [("Z" + middle + "Z", 2), ("Y" + middle + "X", 3)]
+    )
+    assert left.commutator(right) == PauliOperator.from_terms(
+        65, [("Y" + middle + "I", 4)]
+    )
+    assert left.anticommutator(right) == PauliOperator.from_terms(
+        65, [("Z" + middle + "Y", -6j)]
+    )
+
+
+@pytest.mark.parametrize("left_width", [0, 1, 63, 64, 65])
+def test_tensor_product_preserves_limb_order_and_native_operands(
+    left_width: int,
+) -> None:
+    from tencirpauli import PauliOperator
+
+    left_word = ("XYZ" * left_width)[:left_width]
+    right_word = "Y" + "I" * 63 + "X"
+    left = PauliOperator.from_terms(left_width, [(left_word, 2j)])
+    right = PauliOperator.from_terms(65, [(right_word, 3 - 1j)])
+    expected = PauliOperator.from_terms(
+        left_width + 65, [(left_word + right_word, 2 + 6j)]
+    )
+    assert left.tensor_product(right) == expected
+    empty = PauliOperator.from_terms(left_width, [])
+    product = empty.tensor_product(right)
+    assert product.nqubits == left_width + 65 and product.term_count == 0

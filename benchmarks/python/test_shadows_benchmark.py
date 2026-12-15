@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 
 import numpy as np
@@ -274,6 +275,33 @@ def test_dense_target_fidelity(benchmark: BenchmarkFixture, nqubits: int) -> Non
             "thread_count": int(os.environ.get("RAYON_NUM_THREADS", "1")),
         }
     )
+
+
+def test_shadow_bound_code_matrix(benchmark: BenchmarkFixture) -> None:
+    rows = np.zeros((1024, 65), dtype=np.int64)
+    rows[:, ::9] = 3
+    expected_blocks = math.ceil(2 * math.log(2 * len(rows) / 0.01))
+    assert benchmark(tcp.shadow_bound, rows, 0.5) == (
+        expected_blocks * 136 * 3**8,
+        expected_blocks,
+    )
+
+
+@pytest.mark.parametrize("repeats", [1, 32])
+def test_clifford_expectation_repeated_outcomes(
+    benchmark: BenchmarkFixture, repeats: int
+) -> None:
+    n, settings = 12, 32
+    frames = np.tile(1 << np.arange(n, dtype=np.uint64), settings)[:, None]
+    signs = np.ones((settings, n), dtype=np.int8)
+    outcomes = np.zeros((settings, repeats, n), dtype=np.uint8)
+    outcomes[:, 1::2, 0] = 1
+    shots = tcp.Snapshots.from_clifford_measurements(
+        np.zeros_like(frames), frames, signs, outcomes, nqubits=n
+    )
+    op = tcp.PauliOperator.from_terms(n, [("Z" + "I" * (n - 1), 1), ("I" * n, 0.25)])
+    expected = (2**n + 1 if repeats == 1 else 0) + 0.25
+    assert benchmark(shots.expectation, op) == pytest.approx(expected)
 
 
 @pytest.mark.parametrize("n, terms, repeats", [(4, 1, 1), (32, 32, 1), (32, 32, 32)])

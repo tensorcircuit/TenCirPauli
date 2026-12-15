@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import tencirpauli as tcp
+from tencirpauli import advanced
 
 
 def test_pauli_import_and_readback_are_numeric_and_immutable() -> None:
@@ -51,6 +52,30 @@ def test_clifford_frame_import_and_numeric_estimators() -> None:
         ),
         [3.0, 0.0],
     )
+
+
+@pytest.mark.parametrize(("dagger", "sign"), [(False, 1), (True, -1)])
+def test_stabilizer_forward_phase_gates(dagger: bool, sign: int) -> None:
+    tape = advanced.GateTape(1)
+    tape.h(0)
+    (tape.sdg if dagger else tape.s)(0)
+    x, z, signs = tcp.StabilizerState.from_clifford_tape(tape).to_tableau()
+    # H followed by S (Sdg) prepares the +1 (-1) eigenstate of Y.
+    np.testing.assert_array_equal(x, [[1]])
+    np.testing.assert_array_equal(z, [[1]])
+    np.testing.assert_array_equal(signs, [sign])
+
+
+def test_stabilizer_forward_phase_through_cnot() -> None:
+    tape = advanced.GateTape(2)
+    tape.h(0)
+    tape.s(0)
+    tape.cnot(0, 1)
+    x, z, signs = tcp.StabilizerState.from_clifford_tape(tape).to_tableau()
+    # (|00> + i|11>) / sqrt(2) is stabilized by +Y0 X1 and +Z0 Z1.
+    np.testing.assert_array_equal(x, [[3], [0]])
+    np.testing.assert_array_equal(z, [[1], [3]])
+    np.testing.assert_array_equal(signs, [1, 1])
 
 
 def test_seeded_sampling_roundtrips_and_stabilizer_fidelity() -> None:
@@ -113,6 +138,84 @@ def test_dense_target_fidelity_handles_arbitrary_target_states() -> None:
     with pytest.raises(ValueError, match="width"):
         plus_snapshot.fidelity_statevector(
             np.array([1.0, 0.0, 0.0, 0.0], dtype=np.complex128)
+        )
+
+
+@pytest.mark.parametrize("n", [50, 51, 65])
+@pytest.mark.parametrize("repeats", [1, 2])
+def test_clifford_constants_survive_balanced_signs(n: int, repeats: int) -> None:
+    x, z, signs = tcp.StabilizerState.zero_state(n).to_tableau()
+    outcomes = np.zeros((4, repeats, n), dtype=np.uint8)
+    if repeats == 1:
+        outcomes[1::2, :, 0] = 1
+    else:
+        outcomes[:, 1, 0] = 1
+    shots = tcp.Snapshots.from_clifford_measurements(
+        np.tile(x, (4, 1)),
+        np.tile(z, (4, 1)),
+        np.tile(signs, (4, 1)),
+        outcomes,
+        nqubits=n,
+    )
+    ident = tcp.PauliOperator.from_terms(n, [("I" * n, 0.25)])
+    spin = tcp.PauliOperator.from_terms(n, [("Z" + "I" * (n - 1), 1)])
+    shifted = spin + ident
+    assert shots.expectation(shifted) == 0.25
+    assert shots.expectation(shifted, blocks=4) == 0.25
+    np.testing.assert_array_equal(
+        shots.estimate_many([shifted, spin, ident], blocks=2, return_blocks=True),
+        [[0.25, 0.0, 0.25], [0.25, 0.0, 0.25]],
+    )
+    if repeats == 2:
+        # The per-setting mean spin vanishes and Z squared is the identity.
+        assert shots.energy_variance(shifted) == 1.0
+    assert shots.energy_variance(ident) == 0.0
+
+
+@pytest.mark.parametrize("n", [33, 34, 65])
+@pytest.mark.parametrize("repeats", [1, 2])
+def test_pauli_constants_survive_balanced_signs(n: int, repeats: int) -> None:
+    bases = np.full((4, n), 3, dtype=np.uint8)
+    outcomes = np.zeros((4, repeats, n), dtype=np.uint8)
+    if repeats == 1:
+        outcomes[1::2, :, 0] = 1
+    else:
+        outcomes[:, 1, 0] = 1
+    shots = tcp.Snapshots.from_pauli_measurements(bases, outcomes)
+    spin = tcp.PauliOperator.from_terms(n, [("Z" * n, 1)])
+    shifted = tcp.PauliOperator.from_terms(n, [("I" * n, 1)]) + spin
+    assert shots.expectation(shifted) == 1.0
+    assert shots.expectation(shifted, blocks=4) == 1.0
+    np.testing.assert_array_equal(
+        shots.estimate_many([spin, shifted], blocks=2, return_blocks=True),
+        [[0.0, 1.0], [0.0, 1.0]],
+    )
+
+
+def test_pauli_variance_ignores_constant_before_squaring() -> None:
+    shots = tcp.Snapshots.from_pauli_measurements([[3], [3]], [[[0]], [[1]]])
+    for scale, offset in [(1.0, 1e8), (1e-6, 1000.0)]:
+        spin = tcp.PauliOperator.from_terms(1, [("Z", scale)])
+        shifted = tcp.PauliOperator.from_terms(1, [("I", offset), ("Z", scale)])
+        # The two first moments are ±3s, and the second moment is s².
+        variance = shots.energy_variance(spin)
+        assert variance == pytest.approx(10 * scale**2, rel=1e-14, abs=0)
+        assert shots.energy_variance(shifted) == variance
+
+
+def test_energy_variance_preserves_cross_setting_product_across_scales() -> None:
+    n = 36
+    bases = np.array([[3] * n, [1] * n], dtype=np.uint8)
+    outcomes = np.zeros((2, 1, n), dtype=np.uint8)
+    hamiltonian = tcp.PauliOperator.from_terms(
+        n, [("Z" + "I" * (n - 1), 1.0), ("X" * n, 1.0)]
+    )
+    # The anticommuting terms square to 2I and produce setting estimates 3 and 3^36.
+    expected = 2.0 - 3.0**37
+    for order in ([0, 1], [1, 0]):
+        shots = tcp.Snapshots.from_pauli_measurements(bases[order], outcomes)
+        assert shots.energy_variance(hamiltonian) == pytest.approx(
+            expected, rel=1e-14, abs=0
         )
 
 
@@ -215,6 +318,30 @@ def test_invalid_shadow_inputs_fail_at_the_boundary() -> None:
         )
 
 
+def test_shadow_bound_strided_integer_codes_keep_range_and_width() -> None:
+    rows = np.array([[0, 7, 1, 7], [2, 9, 3, 9]], dtype=np.int64)[:, ::2]
+    words = (tcp.PauliWord.from_string("IX"), tcp.PauliWord.from_string("YZ"))
+    assert tcp.shadow_bound(rows, 0.5) == tcp.shadow_bound(words, 0.5)
+    assert tcp.shadow_bound(np.empty((2, 0), dtype=np.uint8), 0.5) == tcp.shadow_bound(
+        (tcp.PauliWord(0, (), ()),) * 2, 0.5
+    )
+    for invalid in (-1, 256):
+        with pytest.raises(ValueError):
+            tcp.shadow_bound(np.array([[invalid]], dtype=np.int64), 0.5)
+
+
+def test_clifford_repeats_keep_frame_phase_and_outcome_parity() -> None:
+    # XX and ZZ multiply to -YY. The frame uses -XX and +ZZ.
+    x = np.array([[3], [0]], dtype=np.uint64)
+    z = np.array([[0], [3]], dtype=np.uint64)
+    signs = np.array([[-1, 1]], dtype=np.int8)
+    outcomes = np.array([[[0, 0], [0, 1], [1, 1]]], dtype=np.uint8)
+    shots = tcp.Snapshots.from_clifford_measurements(x, z, signs, outcomes, nqubits=2)
+    observable = tcp.PauliOperator.from_terms(2, [("YY", 3), ("II", 2), ("IZ", 7)])
+    # The three YY eigenvalues are +1, -1, +1. IZ is outside this frame.
+    assert shots.expectation(observable) == pytest.approx(7.0)
+
+
 @pytest.mark.parametrize("copies", [1, 256])
 def test_local_pauli_support_matches_each_setting_before_averaging(copies: int) -> None:
     bases = np.array([[3, 1, 3], [1, 1, 3]], dtype=np.uint8)
@@ -229,3 +356,8 @@ def test_local_pauli_support_matches_each_setting_before_averaging(copies: int) 
     )
     values = shots.expectation(observable, blocks=2, return_blocks=True)
     np.testing.assert_array_equal(values, [15.5, 0.5])
+    constant = tcp.PauliOperator.from_terms(3, [("III", -2.0)])
+    np.testing.assert_array_equal(
+        shots.estimate_many([constant, observable], blocks=2, return_blocks=True),
+        [[-2.0, 15.5], [-2.0, 0.5]],
+    )
