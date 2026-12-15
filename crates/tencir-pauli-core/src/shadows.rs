@@ -6,7 +6,7 @@
 
 use crate::error::PauliError;
 use crate::gate::{Clifford1, GateKind};
-use crate::operator::PauliOperator;
+use crate::operator::{PauliOperator, PauliTerm};
 use crate::pauli_action::StatevectorPauliAction;
 use crate::propagation::{
     apply_clifford1_in_place, apply_clifford2_in_place, PackedKey, PropagationTape,
@@ -1152,6 +1152,15 @@ impl Snapshots {
         }
     }
 
+    // Canonical ordering puts the identity first. Keep its coefficient
+    // separate until the signed contributions have been reduced.
+    fn split_constant(operator: &PauliOperator) -> (f64, &[PauliTerm]) {
+        match operator.terms().split_first() {
+            Some((first, rest)) if first.word.weight() == 0 => (first.coefficient.re, rest),
+            _ => (0.0, operator.terms()),
+        }
+    }
+
     fn setting_values<'a, I>(&self, operators: I) -> Result<Vec<f64>, PauliError>
     where
         I: IntoIterator<Item = &'a PauliOperator> + Clone,
@@ -1190,7 +1199,7 @@ impl Snapshots {
                         let outcome_start = (setting * *repeats + repeat) * *nqubits;
                         for (operator_index, operator) in operators.clone().enumerate() {
                             let mut value = 0.0;
-                            for term in operator.terms() {
+                            for term in Self::split_constant(operator).1 {
                                 let mut matches = true;
                                 let mut parity = 0u32;
                                 for qubit in 0..*nqubits {
@@ -1259,12 +1268,8 @@ impl Snapshots {
                         .collect::<Vec<_>>();
                     for (index, operator) in operators.clone().enumerate() {
                         repeat_values.fill(0.0);
-                        for term in operator.terms() {
-                            if term.word.weight() == 0 {
-                                for value in &mut repeat_values {
-                                    *value += term.coefficient.re;
-                                }
-                            } else if let Some((selected, sign)) =
+                        for term in Self::split_constant(operator).1 {
+                            if let Some((selected, sign)) =
                                 span.decompose(&term.word, &generators)?
                             {
                                 let amplitude = term.coefficient.re * (scale * f64::from(sign));
@@ -1474,9 +1479,7 @@ impl Snapshots {
         blocks: usize,
         return_blocks: bool,
     ) -> Result<Vec<f64>, PauliError> {
-        validate_linear_blocks(self.nsettings(), blocks)?;
-        let setting_values = self.setting_values(operators.iter())?;
-        self.reduce_estimates(setting_values, operators.len(), blocks, return_blocks)
+        self.reduce_estimates(operators.iter(), blocks, return_blocks)
     }
 
     pub fn estimate_many_refs(
@@ -1485,24 +1488,35 @@ impl Snapshots {
         blocks: usize,
         return_blocks: bool,
     ) -> Result<Vec<f64>, PauliError> {
-        validate_linear_blocks(self.nsettings(), blocks)?;
-        let setting_values = self.setting_values(operators.iter().copied())?;
-        self.reduce_estimates(setting_values, operators.len(), blocks, return_blocks)
+        self.reduce_estimates(operators.iter().copied(), blocks, return_blocks)
     }
 
-    fn reduce_estimates(
+    fn reduce_estimates<'a>(
         &self,
-        setting_values: Vec<f64>,
-        operator_count: usize,
+        operators: impl ExactSizeIterator<Item = &'a PauliOperator> + Clone,
         blocks: usize,
         return_blocks: bool,
     ) -> Result<Vec<f64>, PauliError> {
-        let block_values = block_means(&setting_values, self.nsettings(), operator_count, blocks)?;
-        if return_blocks {
-            Ok(block_values)
+        validate_linear_blocks(self.nsettings(), blocks)?;
+        let count = operators.len();
+        let settings = self.setting_values(operators.clone())?;
+        let means = block_means(&settings, self.nsettings(), count, blocks)?;
+        let mut result = if return_blocks {
+            means
         } else {
-            Ok(median_columns(&block_values, blocks, operator_count))
+            median_columns(&means, blocks, count)
+        };
+        // Both 3^weight and 2^n + 1 can round away a constant before
+        // opposite signs cancel, even in the middle pair of a median.
+        for (column, operator) in operators.enumerate() {
+            let (offset, _) = Self::split_constant(operator);
+            if offset != 0.0 {
+                for value in result[column..].iter_mut().step_by(count) {
+                    *value += offset;
+                }
+            }
         }
+        Ok(result)
     }
 
     pub fn energy(
@@ -1695,6 +1709,19 @@ impl Snapshots {
         if !hamiltonian.is_hermitian(0.0) {
             return Err(PauliError::NonHermitianExpectation);
         }
+        // Variance is invariant under H -> H - cI. Center before squaring
+        // so the cross-setting products never contain the discarded offset.
+        let centered;
+        let (offset, terms) = Self::split_constant(hamiltonian);
+        let hamiltonian = if offset != 0.0 {
+            centered = PauliOperator {
+                nqubits: hamiltonian.nqubits(),
+                terms: terms.to_vec(),
+            };
+            &centered
+        } else {
+            hamiltonian
+        };
         let mut square = hamiltonian.multiply_with_limit(hamiltonian, max_bytes)?;
         // H is exactly Hermitian, so H^2 has real Pauli coefficients. Generic
         // multiplication can leave imaginary roundoff from anticommuting pairs.
@@ -1710,16 +1737,19 @@ impl Snapshots {
         for (block, second_value) in second_blocks.iter().copied().enumerate() {
             let size = balanced_block_size(self.nsettings(), blocks, block);
             let end = start + size;
-            let sum = first[start..end].iter().sum::<f64>();
-            let squares = first[start..end]
-                .iter()
-                .map(|value| value * value)
-                .sum::<f64>();
-            let cross_square = (sum * sum - squares) / (size as f64 * (size as f64 - 1.0));
+            // Accumulate distinct pairs directly to avoid cancellation in (sum^2 - sum_sq).
+            let mut prefix_sum = 0.0;
+            let mut cross_sum = 0.0;
+            for &value in &first[start..end] {
+                cross_sum += value * prefix_sum;
+                prefix_sum += value;
+            }
+            let pairs = size as f64 * (size as f64 - 1.0) * 0.5;
+            let cross_square = cross_sum / pairs;
             values.push(second_value - cross_square);
             start = end;
         }
-        Ok(median_scalar(&values))
+        Ok(median_scalar(&values) + Self::split_constant(&square).0)
     }
 
     pub fn fidelity(
@@ -3258,5 +3288,36 @@ mod tests {
             .install(|| snapshots.fidelity_statevector(&target, 4, true))
             .expect("parallel fidelity");
         assert_eq!(serial, parallel);
+    }
+
+    #[test]
+    fn energy_variance_preserves_cross_setting_product_across_scales() {
+        let n = 36usize;
+        let mut z_row = vec![0u8; n];
+        z_row[0] = 3;
+        let x_row = vec![1u8; n];
+        let hamiltonian = PauliOperator::from_terms(
+            n,
+            &[z_row, x_row],
+            &[Complex64::new(1.0, 0.0), Complex64::new(1.0, 0.0)],
+        )
+        .expect("two-term anticommuting Hamiltonian");
+        let outcomes = vec![0u8; 2 * n];
+        let expected = -3.0f64.powi(37);
+        for bases in [
+            [vec![3u8; n], vec![1u8; n]].concat(),
+            [vec![1u8; n], vec![3u8; n]].concat(),
+        ] {
+            let shots = Snapshots::from_pauli_measurements(2, n, 1, &bases, &outcomes, u128::MAX)
+                .expect("two-setting Pauli snapshots");
+            let variance = shots
+                .energy_variance(&hamiltonian, 1, u128::MAX)
+                .expect("energy variance");
+            let rel_err = (variance - expected).abs() / expected.abs();
+            assert!(
+                rel_err < 1e-14,
+                "expected ~{expected:e}, got {variance:e} (rel_err={rel_err:e})"
+            );
+        }
     }
 }
