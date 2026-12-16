@@ -317,3 +317,12 @@ def test_local_pauli_repeated_observables(
     )
     expected = 3 * terms if repeats == 1 else 3 * (terms - 1)
     assert benchmark(snapshots.expectation, operator) == pytest.approx(expected)
+
+
+def test_export_pauli_snapshot_arrays(benchmark: BenchmarkFixture) -> None:
+    outcomes = np.zeros((64, 256, 64), dtype=np.uint8)
+    shots = tcp.Snapshots.from_pauli_measurements(
+        np.full((64, 64), 3, dtype=np.uint8), outcomes
+    )
+    arrays = benchmark(shots.to_arrays)
+    np.testing.assert_array_equal(arrays.outcomes, outcomes)

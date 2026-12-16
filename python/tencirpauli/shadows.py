@@ -153,10 +153,10 @@ def _normalize_statevector(state: object) -> np.ndarray[Any, Any]:
     return cast(np.ndarray[Any, Any], normalized)
 
 
-def _readonly_copy(
+def _readonly_native_array(
     value: object, dtype: Optional[np.dtype[Any]] = None
 ) -> np.ndarray[Any, Any]:
-    array = np.array(value, dtype=dtype, order="C", copy=True)
+    array = np.asarray(value, dtype=dtype, order="C")
     array.flags.writeable = False
     return cast(np.ndarray[Any, Any], array)
 
@@ -434,16 +434,16 @@ class Snapshots:
         if self.protocol == "pauli":
             bases, outcomes = self._native.pauli_arrays()
             return PauliSnapshotArrays(
-                _readonly_copy(bases, np.dtype(np.uint8)),
-                _readonly_copy(outcomes, np.dtype(np.uint8)),
+                _readonly_native_array(bases, np.dtype(np.uint8)),
+                _readonly_native_array(outcomes, np.dtype(np.uint8)),
                 "q0_first",
             )
         x, z, signs, outcomes, nqubits, version = self._native.clifford_arrays()
         return CliffordSnapshotArrays(
-            _readonly_copy(x, np.dtype(np.uint64)),
-            _readonly_copy(z, np.dtype(np.uint64)),
-            _readonly_copy(signs, np.dtype(np.int8)),
-            _readonly_copy(outcomes, np.dtype(np.uint8)),
+            _readonly_native_array(x, np.dtype(np.uint64)),
+            _readonly_native_array(z, np.dtype(np.uint64)),
+            _readonly_native_array(signs, np.dtype(np.int8)),
+            _readonly_native_array(outcomes, np.dtype(np.uint8)),
             int(nqubits),
             cast(Literal[1], int(version)),
             "q0_first",
@@ -797,9 +797,9 @@ class StabilizerState:
         """Return owned read-only ``(x_words, z_words, signs)`` arrays."""
         x, z, signs = self._native.tableau()
         return (
-            _readonly_copy(x, np.dtype(np.uint64)),
-            _readonly_copy(z, np.dtype(np.uint64)),
-            _readonly_copy(signs, np.dtype(np.int8)),
+            _readonly_native_array(x, np.dtype(np.uint64)),
+            _readonly_native_array(z, np.dtype(np.uint64)),
+            _readonly_native_array(signs, np.dtype(np.int8)),
         )
 
 

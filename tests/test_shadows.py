@@ -361,3 +361,44 @@ def test_local_pauli_support_matches_each_setting_before_averaging(copies: int) 
         shots.estimate_many([constant, observable], blocks=2, return_blocks=True),
         [[-2.0, 15.5], [-2.0, 0.5]],
     )
+
+
+def test_exported_snapshots_have_independent_readonly_storage() -> None:
+    outcomes = np.array([[[0], [1]]], dtype=np.uint8)
+    shots = tcp.Snapshots.from_pauli_measurements(
+        np.array([[3]], dtype=np.uint8), outcomes
+    )
+    first = shots.to_arrays()
+    second = shots.to_arrays()
+    for a, b in ((first.bases, second.bases), (first.outcomes, second.outcomes)):
+        assert a.flags.c_contiguous and not a.flags.writeable
+        assert not np.shares_memory(a, b)
+    np.testing.assert_array_equal(first.outcomes, outcomes)
+
+
+def test_numpy_owns_each_snapshot_and_tableau_export() -> None:
+    pauli = tcp.Snapshots.from_pauli_measurements(
+        np.asarray([[3]], dtype=np.uint8), np.asarray([[[1]]], dtype=np.uint8)
+    ).to_arrays()
+    clifford = tcp.Snapshots.from_clifford_measurements(
+        np.asarray([[0]], dtype=np.uint64),
+        np.asarray([[1]], dtype=np.uint64),
+        np.asarray([[1]], dtype=np.int8),
+        np.asarray([[[1]]], dtype=np.uint8),
+        nqubits=1,
+    ).to_arrays()
+    tableau = tcp.StabilizerState.zero_state(1).to_tableau()
+    arrays = [
+        pauli.bases,
+        pauli.outcomes,
+        clifford.frame_x_words,
+        clifford.frame_z_words,
+        clifford.frame_signs,
+        clifford.outcomes,
+        *tableau,
+    ]
+    assert all(
+        value.flags.owndata and value.flags.c_contiguous and not value.flags.writeable
+        for value in arrays
+    )
+    assert [value.item() for value in arrays] == [3, 1, 0, 1, 1, 1, 0, 1, 1]
