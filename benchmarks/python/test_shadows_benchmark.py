@@ -302,3 +302,18 @@ def test_clifford_expectation_repeated_outcomes(
     op = tcp.PauliOperator.from_terms(n, [("Z" + "I" * (n - 1), 1), ("I" * n, 0.25)])
     expected = (2**n + 1 if repeats == 1 else 0) + 0.25
     assert benchmark(shots.expectation, op) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("n, terms, repeats", [(4, 1, 1), (32, 32, 1), (32, 32, 32)])
+def test_local_pauli_repeated_observables(
+    benchmark: BenchmarkFixture, n: int, terms: int, repeats: int
+) -> None:
+    rows = np.full((32, n), 3, dtype=np.uint8)
+    outcomes = np.zeros((32, repeats, n), dtype=np.uint8)
+    outcomes[:, 1::2, 0] = 1
+    snapshots = tcp.Snapshots.from_pauli_measurements(rows, outcomes)
+    operator = tcp.PauliOperator.from_terms(
+        n, [("I" * q + "Z" + "I" * (n - q - 1), 1.0) for q in range(terms)]
+    )
+    expected = 3 * terms if repeats == 1 else 3 * (terms - 1)
+    assert benchmark(snapshots.expectation, operator) == pytest.approx(expected)

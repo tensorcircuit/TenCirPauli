@@ -340,3 +340,24 @@ def test_clifford_repeats_keep_frame_phase_and_outcome_parity() -> None:
     observable = tcp.PauliOperator.from_terms(2, [("YY", 3), ("II", 2), ("IZ", 7)])
     # The three YY eigenvalues are +1, -1, +1. IZ is outside this frame.
     assert shots.expectation(observable) == pytest.approx(7.0)
+
+
+@pytest.mark.parametrize("copies", [1, 256])
+def test_local_pauli_support_matches_each_setting_before_averaging(copies: int) -> None:
+    bases = np.array([[3, 1, 3], [1, 1, 3]], dtype=np.uint8)
+    outcomes = np.array(
+        [[[0, 0, 0], [1, 0, 1]], [[0, 0, 0], [0, 1, 0]]], dtype=np.uint8
+    )
+    shots = tcp.Snapshots.from_pauli_measurements(
+        bases.repeat(copies, axis=0), outcomes.repeat(copies, axis=0)
+    )
+    observable = tcp.PauliOperator.from_terms(
+        3, [("III", 0.5), ("ZIZ", 2), ("IXI", -1)]
+    )
+    values = shots.expectation(observable, blocks=2, return_blocks=True)
+    np.testing.assert_array_equal(values, [15.5, 0.5])
+    constant = tcp.PauliOperator.from_terms(3, [("III", -2.0)])
+    np.testing.assert_array_equal(
+        shots.estimate_many([constant, observable], blocks=2, return_blocks=True),
+        [[-2.0, 15.5], [-2.0, 0.5]],
+    )
