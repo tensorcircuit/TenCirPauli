@@ -1205,7 +1205,7 @@ impl PackedKey {
         }
     }
 
-    fn to_word(&self, nqubits: usize) -> Result<PauliWord, PauliError> {
+    pub(crate) fn to_word(&self, nqubits: usize) -> Result<PauliWord, PauliError> {
         let x = masks_x(self, nqubits);
         let z = masks_z(self, nqubits);
         PauliWord::from_words(nqubits, x, z)

@@ -78,6 +78,25 @@ def test_stabilizer_forward_phase_through_cnot() -> None:
     np.testing.assert_array_equal(signs, [1, 1])
 
 
+@pytest.mark.parametrize("n", [2, 64, 65, 129])
+def test_clifford_tape_keeps_packed_signs_across_limbs(n: int) -> None:
+    tape = advanced.GateTape(n)
+    tape.h(0)
+    tape.sdg(0)
+    tape.cnot(0, n - 1)
+    x, z, signs = tcp.StabilizerState.from_clifford_tape(tape).to_tableau()
+    # The endpoint generators are -Y_0 X_last and +Z_0 Z_last.
+    expected_z = np.zeros_like(z)
+    for q in range(n):
+        expected_z[q, q // 64] = 1 << (q % 64)
+    expected_z[-1, 0] |= np.uint64(1)
+    expected_x = np.zeros_like(x)
+    expected_x[0] = expected_z[-1]
+    np.testing.assert_array_equal(x, expected_x)
+    np.testing.assert_array_equal(z, expected_z)
+    np.testing.assert_array_equal(signs, [-1] + [1] * (n - 1))
+
+
 def test_seeded_sampling_roundtrips_and_stabilizer_fidelity() -> None:
     state = tcp.StabilizerState.zero_state(1)
     snapshots = tcp.Snapshots.sample(
