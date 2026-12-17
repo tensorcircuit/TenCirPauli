@@ -18,6 +18,7 @@ pub(super) struct CompiledChargeSchedule {
     pub(super) qubit_ops: Box<[(usize, u8)]>,
     pub(super) mapped_ops: Box<[(usize, u8)]>,
     pub(super) qudit_ops: Box<[(usize, u32, u32)]>,
+    pub(super) projected_input: Option<u32>,
 }
 
 #[derive(Default)]
@@ -637,9 +638,49 @@ fn compile_charge_schedules(
                 qubit_ops,
                 mapped_ops,
                 qudit_ops: qudit_ops.into_boxed_slice(),
+                projected_input: None,
             })
         })
         .collect()
+}
+
+// Canonical sorting places complete phase series together. A projector
+// acts only on one residue of the input digits, even across several axes.
+fn fold_weyl_projectors(
+    terms: &[ChargeTransitionTerm],
+    schedules: &mut [CompiledChargeSchedule],
+    d: usize,
+) {
+    if d < 3 || d > terms.len() {
+        return;
+    }
+    let mut start = 0;
+    while start <= terms.len() - d {
+        let base = &terms[start];
+        let residue = crate::scalar::weyl_projector(d, |k| {
+            let term = &terms[start + k];
+            (term.fermion_creation == base.fermion_creation
+                && term.fermion_annihilation == base.fermion_annihilation
+                && term.boson_blocks == base.boson_blocks
+                && term.qubit_codes == base.qubit_codes
+                && term.mapped_present == base.mapped_present
+                && term.mapped_codes == base.mapped_codes)
+                .then_some((term.qudit_triples.as_slice(), term.coefficient))
+        });
+        if let Some(input) = residue {
+            // The k=1 schedule already contains the direction b.
+            let group = &mut schedules[start..start + d];
+            group[1].projected_input = Some(input);
+            group[1].coefficient = base.coefficient * d as f64;
+            group[0].zero = true;
+            for schedule in &mut group[2..] {
+                schedule.zero = true;
+            }
+            start += d;
+        } else {
+            start += 1;
+        }
+    }
 }
 
 pub(super) fn apply_compiled_charge_schedule(
@@ -706,15 +747,21 @@ pub(super) fn apply_compiled_charge_schedule(
             _ => unreachable!("charge Pauli code was validated during compilation"),
         }
     }
+    let mut exponent = 0_u128;
     for &(axis, shift, phase_power) in &schedule.qudit_ops {
         let input = destination[axis];
         if input >= qudit_dimension {
             return Err(invalid_sector());
         }
-        let exponent = (u128::from(phase_power) * u128::from(input)) % u128::from(qudit_dimension);
-        let angle = 2.0 * std::f64::consts::PI * exponent as f64 / qudit_dimension as f64;
-        value *= Complex64::from_polar(1.0, angle);
+        exponent += u128::from(phase_power) * u128::from(input);
         destination[axis] = (input + u64::from(shift)) % qudit_dimension;
+    }
+    if let Some(input) = schedule.projected_input {
+        if exponent % u128::from(qudit_dimension) != u128::from(input) {
+            return Ok(None);
+        }
+    } else if exponent != 0 {
+        value *= crate::weyl_phase(exponent, u128::from(qudit_dimension));
     }
     if value.re == 0.0 && value.im == 0.0 {
         Ok(None)
@@ -787,7 +834,7 @@ pub fn prepare_charge_transition_plan_layout(
         }
         validate_qudit_term(term, index, qudit_positions.len(), qudit_dimension)?;
     }
-    let schedules = compile_charge_schedules(
+    let mut schedules = compile_charge_schedules(
         &local_dimensions,
         &fermion_positions,
         &boson_positions,
@@ -796,6 +843,7 @@ pub fn prepare_charge_transition_plan_layout(
         qudit_dimension,
         terms,
     )?;
+    fold_weyl_projectors(terms, &mut schedules, qudit_dimension as usize);
     let full_strides = full_radix_strides(&local_dimensions);
     let schedule_bytes = schedules.iter().try_fold(0_u128, |total, schedule| {
         let mask_bytes = schedule

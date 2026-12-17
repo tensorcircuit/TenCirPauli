@@ -185,8 +185,8 @@ pub fn analyze_hybrid_charge(
         "estimating additive-charge analysis",
     )?;
     let mut aggregate: FxHashMap<HybridKey, Vec<Complex64>> = FxHashMap::default();
-    let mut nonconserving_qudit: FxHashMap<HybridKey, Vec<Complex64>> = FxHashMap::default();
     let mut total_values = 0usize;
+    let mut projected_input = None;
     for index in 0..batch.coefficients.len() {
         let fermion_key = if batch.fermion_present[index] {
             Some((
@@ -233,18 +233,68 @@ pub fn analyze_hybrid_charge(
                 })
                 .sum::<f64>();
         }
-        if batch.qudit_present[index]
-            && batch.qudit_triples[index]
-                .iter()
-                .any(|&(site, a, _)| a != 0 && qudit_weights[site as usize] != 0.0)
-        {
-            push_aggregate(
-                &mut nonconserving_qudit,
-                base_key.clone(),
-                batch.coefficients[index],
-                &mut total_values,
-                max_bytes,
-            )?;
+        if let Some(triples) = &qudit_key {
+            let dimension = layout.qudit_dimension as u128;
+            let step = if dimension % 2 == 0 { 2.0 } else { 1.0 };
+            // A complete single-site phase series fixes the input level.
+            // Compute its charge change directly, including the adjoint's
+            // wrapped level, without multiplying rounded roots of unity.
+            let d = layout.qudit_dimension;
+            if triples.len() == 1 && triples[0].2 == 0 && d <= batch.coefficients.len() - index {
+                projected_input = crate::scalar::weyl_projector(d, |k| {
+                    let j = index + k;
+                    (batch.fermion_present[j] == batch.fermion_present[index]
+                        && batch.fermion_creation[j] == batch.fermion_creation[index]
+                        && batch.fermion_annihilation[j] == batch.fermion_annihilation[index]
+                        && batch.boson_present[j] == batch.boson_present[index]
+                        && batch.boson_blocks[j] == batch.boson_blocks[index]
+                        && batch.qubit_codes[j] == batch.qubit_codes[index])
+                        .then_some((batch.qudit_triples[j].as_slice(), batch.coefficients[j]))
+                })
+                .map(|input| (index + d, input));
+            }
+            for (position, &(site, shift, phase)) in triples.iter().enumerate() {
+                let weight = qudit_weights[site as usize];
+                if shift == 0 || weight == 0.0 {
+                    continue;
+                }
+                if let Some((_, input)) = projected_input.filter(|&(end, _)| index < end) {
+                    let output = (u128::from(input) + u128::from(shift)) % dimension;
+                    raw_delta -= step * weight * (output as f64 - f64::from(input));
+                    continue;
+                }
+                // For Q(m) = const - step*m, the t-th Fourier coefficient of
+                // Q(m) - Q(m+a mod d) is step*(1-w^(ta))/(1-w^(-t)).
+                // The constant coefficient vanishes. Aggregate W(a,b+t)
+                // together with contributions from every other charged axis.
+                for t in 1..dimension {
+                    let power = (u128::from(shift) * t) % dimension;
+                    if power == 0 {
+                        continue;
+                    }
+                    let ratio = (1.0 - crate::weyl_phase(power, dimension))
+                        / (1.0 - crate::weyl_phase(dimension - t, dimension));
+                    let mut changed = triples.clone();
+                    changed[position].2 = u32::try_from((u128::from(phase) + t) % dimension)
+                        .map_err(|_| PauliError::Overflow {
+                            context: "forming charge Weyl phase",
+                        })?;
+                    let key = (
+                        fermion_key.clone(),
+                        boson_key.clone(),
+                        qubit_key.clone(),
+                        None,
+                        Some(changed),
+                    );
+                    push_aggregate(
+                        &mut aggregate,
+                        key,
+                        batch.coefficients[index] * (step * weight) * ratio,
+                        &mut total_values,
+                        max_bytes,
+                    )?;
+                }
+            }
         }
         if raw_delta != 0.0 {
             push_aggregate(
@@ -284,9 +334,7 @@ pub fn analyze_hybrid_charge(
     }
     let nonzero = aggregate
         .into_values()
-        .chain(nonconserving_qudit.into_values())
-        .filter_map(|mut values| {
-            values.sort_by_key(|value| (value.re.to_bits(), value.im.to_bits()));
+        .filter_map(|values| {
             let value = deterministic_sum(values);
             (!is_exact_zero(value)).then_some(())
         })
@@ -707,13 +755,15 @@ pub(super) fn hybrid_qudit_product(
         .into_iter()
         .map(|(site, (a, b))| (site, a, b))
         .collect();
-    let angle = 2.0 * std::f64::consts::PI * phase_exponent as f64 / dimension as f64;
     let triples = if triples.is_empty() {
         None
     } else {
         Some(triples)
     };
-    (triples, Complex64::new(angle.cos(), angle.sin()))
+    (
+        triples,
+        crate::weyl_phase(phase_exponent, dimension as u128),
+    )
 }
 
 pub(super) fn validate_hybrid_batch(

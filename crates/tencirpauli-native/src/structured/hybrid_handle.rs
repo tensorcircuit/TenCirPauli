@@ -218,14 +218,12 @@ impl NativeHybridOperatorHandle {
                 let exponent: u128 = triples
                     .iter()
                     .map(|&(_, a, b)| u128::from(a) * u128::from(b))
-                    .sum::<u128>()
-                    % dimension as u128;
+                    .sum::<u128>();
                 for triple in triples {
                     triple.1 = (dimension as u32 - triple.1) % dimension as u32;
                     triple.2 = (dimension as u32 - triple.2) % dimension as u32;
                 }
-                let angle = 2.0 * std::f64::consts::PI * exponent as f64 / dimension as f64;
-                coefficient *= Complex64::from_polar(1.0, angle);
+                coefficient *= tencir_pauli_core::weyl_phase(exponent, dimension as u128);
             }
             terms.push(((fermion, boson, qubit, mapped, qudit), coefficient));
         }

@@ -657,9 +657,10 @@ pub(super) fn structured_net_key(
                             usize::try_from(operation.q).map_err(|_| PauliError::Overflow {
                                 context: "canonicalizing Weyl phase",
                             })?;
-                        let angle = 2.0 * std::f64::consts::PI * (phase_power * digit) as f64
-                            / dimension as f64;
-                        amplitude *= Complex64::from_polar(1.0, angle);
+                        amplitude *= crate::weyl_phase(
+                            phase_power as u128 * digit as u128,
+                            dimension as u128,
+                        );
                         digit = (digit + shift) % dimension;
                     }
                     kind => {
@@ -725,10 +726,10 @@ fn canonicalize_structured_schedule(
                     }
                     let shift = (previous.p as usize + operation.p as usize) % dimension;
                     let phase_power = (previous.q as usize + operation.q as usize) % dimension;
-                    let cross =
-                        (operation.q as usize * (previous.p as usize % dimension)) % dimension;
-                    let angle = 2.0 * std::f64::consts::PI * cross as f64 / dimension as f64;
-                    phase *= Complex64::from_polar(1.0, angle);
+                    phase *= crate::weyl_phase(
+                        u128::from(operation.q) * u128::from(previous.p),
+                        dimension as u128,
+                    );
                     previous.p = u32::try_from(shift).map_err(|_| PauliError::Overflow {
                         context: "canonicalizing Weyl shift",
                     })?;

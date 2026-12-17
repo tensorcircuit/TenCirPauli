@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import cmath
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, List, Optional, Sequence, Tuple
 
@@ -12,6 +14,15 @@ from .base import _U32_MAX, _nonnegative_int, _positive_mode
 if TYPE_CHECKING:
     from .boson import BosonOperator
     from .fermion import FermionOperator
+
+
+def _weyl_phase(exponent: int, dimension: int) -> complex:
+    """Evaluate the accumulated phase once, keeping quarter turns exact."""
+    power = exponent % dimension
+    turns, remainder = divmod(4 * power, dimension)
+    if not remainder:
+        return (1 + 0j, 1j, -1 + 0j, -1j)[turns]
+    return cmath.exp(1j * math.tau * power / dimension)
 
 
 @dataclass(frozen=True)

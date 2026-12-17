@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 # This module owns mapping and Weyl composition around the shared native handle.
-import cmath
-import math
 from dataclasses import replace
 from typing import (
     TYPE_CHECKING,
@@ -42,6 +40,7 @@ from .words import (
     BosonWord,
     FermionWord,
     QuditWeylWord,
+    _weyl_phase,
 )
 
 
@@ -148,8 +147,8 @@ def _combine_nonexpanding_terms(
         assert left.qudit is not None and right.qudit is not None
         product_result = left.qudit.multiply(right.qudit)
         qudit = product_result.word
-        coefficient *= cmath.exp(
-            2j * math.pi * product_result.phase_exponent / product_result.word.dimension
+        coefficient *= _weyl_phase(
+            product_result.phase_exponent, product_result.word.dimension
         )
     mapped, mapped_phase = _multiply_mapped(left.mapped_fermion, right.mapped_fermion)[
         0
@@ -388,7 +387,7 @@ class QuditWeylOperator(_StructuredOperator):
             raw_triples.append(
                 [(site, a, b) for site, (a, b) in sorted(current.items())]
             )
-            raw_coefficients.append(value * cmath.exp(2j * math.pi * phase / dimension))
+            raw_coefficients.append(value * _weyl_phase(phase, dimension))
         if n_sites is not None:
             n_sites = _nonnegative_int(n_sites, "n_sites")
             if n_sites <= max_site:

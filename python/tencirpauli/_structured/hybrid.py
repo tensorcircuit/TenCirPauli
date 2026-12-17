@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 # This module owns the public Hybrid facade and its explicit compile contract.
-import cmath
-import math
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -38,6 +36,7 @@ from .base import (
 )
 from .words import (
     QuditWeylWord,
+    _weyl_phase,
 )
 
 
@@ -268,17 +267,14 @@ class OperatorBuilder:
                 qphase *= local_phase
             if self.space.qudits:
                 qword = QuditWeylWord(self.space.qudits[0])
+                exponent = 0
                 for site, a, b in product_spec["qudits"]:
                     site = _positive_mode(site, len(self.space.qudits), "site")
                     factor = QuditWeylWord(self.space.qudits[0], ((site, a, b),))
                     product_result = qword.multiply(factor)
                     qword = product_result.word
-                    qphase *= cmath.exp(
-                        2j
-                        * math.pi
-                        * product_result.phase_exponent
-                        / self.space.qudits[0]
-                    )
+                    exponent += product_result.phase_exponent
+                qphase *= _weyl_phase(exponent, qword.dimension)
             fermion_factors.append(normalized_factors)
             boson_factors.append(normalized_bosons)
             qubit_codes.append(qcodes)

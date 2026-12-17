@@ -129,7 +129,7 @@ pub use propagation::{
     ProductState, PropagationBatch, PropagationBatchValueAndGradient, PropagationEngine,
     PropagationResult, PropagationStats, PropagationTape, PropagationValueAndGradient,
 };
-pub use scalar::{hash_complex, hash_f64, Complex64};
+pub use scalar::{hash_complex, hash_f64, weyl_phase, Complex64};
 pub use sector::{
     PackedU1Basis, U1CooMatrix, U1CsrMatrix, U1LazyMvpPlan, U1MvpPlan, U1RestrictedOperator,
     U1Sector,

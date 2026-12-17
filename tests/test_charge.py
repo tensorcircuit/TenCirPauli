@@ -297,6 +297,108 @@ def test_qudit_charge_analysis_keeps_exact_cancellation() -> None:
     )
 
 
+@pytest.mark.parametrize("storage", ["lazy", "eager"])
+def test_qudit_phase_sum_cancels_leakage_before_sector_selection(storage: str) -> None:
+    space = tcp.OperatorSpace(qudits=(4, 4))
+    charge = tcp.AdditiveCharge(space, qudits={0: 1, 1: 1})
+    w = space.qudit.weyl
+    terms = [0.25 * (-1) ** k * w(0, 2, k) * w(1, 2, -k % 4) for k in range(4)]
+    op = terms[0] + terms[1] + terms[2] + terms[3]
+    # Only b-a = 2 (mod 4) survives the phase sum. The two levels swap.
+    ref = np.zeros((16, 16), dtype=np.int64)
+    for a in range(4):
+        b = (a + 2) % 4
+        ref[4 * b + a, 4 * a + b] = 1
+    np.testing.assert_array_equal(op.compile("dense"), ref)
+    assert op.analyze_charge(charge).commutator_term_count == 0
+    assert op.adjoint().conserves(charge)
+    assert not (op + 1e-12 * w(0, 2, 0)).conserves(charge)
+    sector = charge.sector(2)
+    ids = [4 * a + b for a, b in _selected_basis(sector)]
+    projected = ref[np.ix_(ids, ids)]
+    restricted = op.restrict_charge(sector, storage=storage)
+    np.testing.assert_array_equal(restricted.dense(), projected)
+    state = np.array([2j, -1, 3 - 4j])
+    np.testing.assert_array_equal(
+        restricted.mvp_plan(storage=storage).apply(state), projected @ state
+    )
+
+
+@pytest.mark.parametrize("storage", ["lazy", "eager"])
+@pytest.mark.parametrize("d", [6, 8, 10, 12, 14, 16])
+def test_qudit_phase_sum_selects_only_opposite_levels(d: int, storage: str) -> None:
+    space = tcp.OperatorSpace(qudits=(d, d))
+    charge = tcp.AdditiveCharge(space, qudits={0: 1, 1: 1})
+    w = space.qudit.weyl
+    half = d // 2
+    op = w(0, half, 0) * w(1, half, 0)
+    for k in range(1, d):
+        op = op + (-1) ** k * w(0, half, k) * w(1, half, -k % d)
+    assert op.conserves(charge)
+    assert op.adjoint().conserves(charge)
+    for target in (d - 2, 2 * d - 4):
+        sector = charge.sector(target)
+        basis = _selected_basis(sector)
+        expected = np.zeros((len(basis), len(basis)))
+        for i, (a, b) in enumerate(basis):
+            if abs(a - b) == half:
+                expected[basis.index((b, a)), i] = d
+        restricted = op.restrict_charge(sector, storage=storage)
+        state = np.arange(len(basis)) + 1j
+        np.testing.assert_array_equal(restricted.apply(state), expected @ state)
+        np.testing.assert_array_equal(restricted.dense(), expected)
+    with pytest.raises(ValueError, match="exactly conserved"):
+        (op + 1e-12 * w(0, half, 0)).restrict_charge(charge.sector(d - 2))
+
+
+@pytest.mark.parametrize("d, weight", [(3, 2), (4, 6), (5, 4), (6, 10)])
+def test_qudit_wrap_can_balance_fermion_creation(d: int, weight: int) -> None:
+    space = tcp.OperatorSpace(fermions=1, qudits=(d,))
+    shift = space.qudit.weyl(0, d - 1, 0)
+    assert (
+        shift.analyze_charge(
+            tcp.AdditiveCharge(space, qudits={0: 1})
+        ).commutator_term_count
+        == d - 1
+    )
+    # The phase sum projects the input onto level zero, then shifts to d-1.
+    for k in range(1, d):
+        shift = shift + space.qudit.weyl(0, d - 1, k)
+    op = space.fermion.create(0) * shift
+    charge = tcp.AdditiveCharge(space, fermions={0: weight}, qudits={0: 1})
+    assert op.conserves(charge)
+    assert op.adjoint().conserves(charge)
+    for storage in ("lazy", "eager"):
+        for target in (weight // 2, weight // 2 - weight // (d - 1)):
+            sector = charge.sector(target)
+            expected = np.zeros((sector.dimension, sector.dimension))
+            if target == weight // 2:
+                expected[1, 0] = d
+            state = np.arange(sector.dimension) + 1j
+            for operator, matrix in ((op, expected), (op.adjoint(), expected.T)):
+                restricted = operator.restrict_charge(sector, storage=storage)
+                np.testing.assert_array_equal(restricted.apply(state), matrix @ state)
+                np.testing.assert_array_equal(restricted.dense(), matrix)
+    assert not op.conserves(
+        tcp.AdditiveCharge(space, fermions={0: -weight}, qudits={0: 1})
+    )
+
+
+@pytest.mark.parametrize("d", [4, 6, 8])
+def test_qudit_half_turn_cancels_across_constructors(d: int) -> None:
+    space = tcp.OperatorSpace(qudits=(d,))
+    charge = tcp.AdditiveCharge(space, qudits={0: 1})
+    a = d // 2
+    factors = ((0, 0, 1), (0, a, 0))
+    combined = ((0, a, 1),)
+    builder = space.builder().add_product(qudits=factors).add_product(qudits=combined)
+    direct = tcp.QuditWeylOperator.from_terms(d, [(factors, 1), (combined, 1)])
+    for op in (builder.finish(), direct):
+        assert op.term_count == 0
+        assert op.conserves(charge)
+        np.testing.assert_array_equal(op.compile("dense"), np.zeros((d, d)))
+
+
 def test_qudit_charge_metadata_participates_in_mixed_factorized_sector() -> None:
     space = tcp.OperatorSpace(fermions=1, qudits=(3,))
     charge = tcp.AdditiveCharge(space, qudits={0: 1})

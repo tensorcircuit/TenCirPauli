@@ -223,6 +223,10 @@ fn build_contiguous_factor_schedule_executor(
     let mut transition_count = 0usize;
     let mut actions = Vec::with_capacity(layout.schedules.len());
     for schedule in &layout.schedules {
+        // A Fourier projector can couple source digits across components.
+        if schedule.projected_input.is_some() {
+            return Ok(None);
+        }
         if schedule.zero {
             continue;
         }
@@ -360,12 +364,9 @@ fn build_contiguous_factor_schedule_executor(
                         if input >= layout.qudit_dimension {
                             return Err(invalid_sector());
                         }
-                        let exponent = (u128::from(phase_power) * u128::from(input))
-                            % u128::from(layout.qudit_dimension);
-                        value *= Complex64::from_polar(
-                            1.0,
-                            2.0 * std::f64::consts::PI * exponent as f64
-                                / layout.qudit_dimension as f64,
+                        value *= crate::weyl_phase(
+                            u128::from(phase_power) * u128::from(input),
+                            u128::from(layout.qudit_dimension),
                         );
                         destination[local_axis] =
                             (input + u64::from(shift)) % layout.qudit_dimension;
